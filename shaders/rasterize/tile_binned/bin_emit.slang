@@ -22,6 +22,7 @@ void binEmit(
     StructuredBuffer<uint> pair_total,             // [1] the scan's total
     RWStructuredBuffer<uint> tile_keys,
     RWStructuredBuffer<uint> values,
+    uniform uint2 bin_tile_size,
     // Sort-pair capacity; pairs past it are dropped (the host also clamps the sort count).
     uniform uint max_sort_pairs)
 {
@@ -42,11 +43,11 @@ void binEmit(
     uint gid = depth_sorted_ids[rank];
 
     SplatTiles tiles;
-    SplatTiles.make(blend_data[gid], camera[0].image_size, tiles);
+    SplatTiles.make(blend_data[gid], camera[0].image_size, bin_tile_size, tiles);
     uint2 tile;
     tiles.walk(pair - pair_offset_by_depth[rank], tile);
 
-    uint num_tiles_x = (uint(camera[0].image_size.x) + TILE_WIDTH - 1u) / TILE_WIDTH;
+    uint num_tiles_x = (uint(camera[0].image_size.x) + bin_tile_size.x - 1u) / bin_tile_size.x;
     tile_keys[pair] = tile.y * num_tiles_x + tile.x;
     values[pair] = gid;
 }

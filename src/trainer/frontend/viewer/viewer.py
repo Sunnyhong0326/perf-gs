@@ -434,7 +434,7 @@ class Viewer:
                  gpu_lock=None, sh_degree: int = 0,
                  mip_enabled: bool = False, mip_kernel_size: float = 0.3,
                  camera_sets: Sequence[CameraSet] = (),
-                 state: Session | None = None):
+                 state: Session | None = None, *, higs: bool = False):
         self.device = device
         self.width = width
         self.height = height
@@ -472,6 +472,7 @@ class Viewer:
 
         self._render_lock = threading.RLock()
         self._explicit_sort_pairs = max_sort_pairs
+        self._higs = higs
         self._mip_enabled = mip_enabled
         self._mip_kernel_size = mip_kernel_size
         self._slang_session = device.slang_session
@@ -493,7 +494,7 @@ class Viewer:
             viewer_only=True,
             appearance_config=AppearanceConfig(sh_degree=sh_degree),
             raster_config=RasterConfig(mip_enabled=mip_enabled,
-                                       kernel_size=mip_kernel_size),
+                                       kernel_size=mip_kernel_size, higs=self._higs),
             slang_session=self._slang_session,
         )
         if sh_degree > 0:

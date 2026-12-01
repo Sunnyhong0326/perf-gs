@@ -16,6 +16,9 @@ static const uint RADIX_PART_SIZE = 2048;
 static const uint RADIX_GLOBAL_HIST_SIZE = 2048;
 static const uint SCAN_BLOCK_SIZE = 1024;
 static const uint RASTER_BUCKET_SIZE = 32;
+static const uint HIGS_MACRO_WIDTH = 64;
+static const uint HIGS_MACRO_HEIGHT = 32;
+static const uint HIGS_BATCH_SIZE = 512;
 
 // Indirect linear dispatches tile workgroups over X and Y to stay within the 65535-group X limit.
 static const uint LINEAR_DISPATCH_WIDTH = 65535u;

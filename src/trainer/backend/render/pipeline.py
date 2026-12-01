@@ -62,12 +62,15 @@ def default_sort_pairs(max_splats: int, viewer_only: bool = False) -> int:
 
 def estimate_pipeline_bytes(module: spy.Module, *, max_splats: int, width: int,
                             height: int, sh_degree: int, structure_aware: bool = False,
-                            viewer_only: bool = False, max_sort_pairs: int | None = None) -> int:
+                            viewer_only: bool = False, max_sort_pairs: int | None = None,
+                            higs: bool = False) -> int:
     """Base GPU bytes a pipeline of this shape allocates (no GPU work)."""
     sizes = {"max_splats": max_splats, "width": width, "height": height,
              "max_sort_pairs": max_sort_pairs or default_sort_pairs(max_splats, viewer_only),
              "sh_rest_floats": sh_rest_coeffs(sh_degree) * 3}
-    if not viewer_only:
+    if viewer_only:
+        sizes["higs"] = higs
+    else:
         sizes["structure_aware"] = structure_aware
     return buffers.estimate_allocation_bytes(module, viewer_only=viewer_only, **sizes)
 
@@ -115,6 +118,8 @@ class TrainingPipeline:
         if raster_config is None and initial_state and "mip_kernel_size" in initial_state:
             raster_config = RasterConfig(mip_enabled=True, kernel_size=initial_state["mip_kernel_size"])
         raster_config = raster_config or RasterConfig()
+        if raster_config.higs and not viewer_only:
+            raise ValueError("HiGS currently requires a render-only pipeline")
         if viewer_only and raster_config.cluster_cull:
             raster_config = replace(raster_config, cluster_cull=False)
         self.raster_config = raster_config
@@ -150,7 +155,9 @@ class TrainingPipeline:
     def _allocation_sizes(self) -> dict:
         sizes = dict(max_splats=self.max_splats, width=self.width, height=self.height,
                      max_sort_pairs=self.max_sort_pairs, sh_rest_floats=self._sh_rest_floats)
-        if not self.viewer_only:
+        if self.viewer_only:
+            sizes["higs"] = self.raster_config.higs
+        else:
             sizes["structure_aware"] = self._structure_aware
         return sizes
 
@@ -360,12 +367,29 @@ class TrainingPipeline:
         with self.commands.recording("render"):
             self.rasterize(camera)
         self.runtime.wait_for_idle()
+        if self.raster_config.higs:
+            self.read_higs_counts()
+
+    def read_higs_counts(self) -> tuple[int, int]:
+        """Return the current frame's macro pair and batch counts or report overflow."""
+        hierarchy = self.buffers.raster.higs
+        if hierarchy is None:
+            raise ValueError("HiGS counts require the HiGS renderer")
+        with self.gpu_lock:
+            pairs, batches = map(int, hierarchy.frame_status.to_numpy().view(np.uint32))
+        if pairs > self.max_sort_pairs or batches > hierarchy.capacity:
+            raise RuntimeError(
+                f"HiGS capacity exceeded: {pairs:,}/{self.max_sort_pairs:,} macro pairs, "
+                f"{batches:,}/{hierarchy.capacity:,} batches")
+        return pairs, batches
 
     def read_output_image(self) -> np.ndarray:
         with self.gpu_lock:
             return self.buffers.raster.output_image.to_numpy()
 
     def read_bin_debug(self) -> tuple[np.ndarray, np.ndarray, int, int]:
+        if self.raster_config.higs:
+            raise ValueError("Per-tile list diagnostics require the tile-binned renderer")
         b, r = self.buffers, self.buffers.raster
         with self.gpu_lock:
             starts = r.tile_start.to_numpy().view(np.uint32)

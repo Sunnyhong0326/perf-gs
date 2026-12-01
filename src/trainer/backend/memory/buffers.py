@@ -13,6 +13,9 @@ from slangpy.reflection.lookup import resolve_element_type, resolve_program_layo
 
 from trainer.backend.compute.execution import (
     CLUSTER_SIZE,
+    HIGS_BATCH_SIZE,
+    HIGS_MACRO_HEIGHT,
+    HIGS_MACRO_WIDTH,
     RADIX_GLOBAL_HIST_SIZE,
     RADIX_PART_SIZE,
     RASTER_BUCKET_SIZE,
@@ -135,6 +138,17 @@ class SortResources:
 
 
 @dataclass
+class HiGSResources:
+    """Fixed-capacity batch records, FP32 color/transmittance, and frame status."""
+    batches: spy.NDBuffer
+    partials: spy.NDBuffer
+    active_masks: spy.NDBuffer
+    dispatch_args: spy.NDBuffer
+    frame_status: spy.NDBuffer  # Requested pair and batch counts, before capacity clamps.
+    capacity: int
+
+
+@dataclass
 class RasterResources:
     """Per-frame forward intermediates, kept for the backward pass."""
     projected_2d: spy.NDBuffer
@@ -150,12 +164,13 @@ class RasterResources:
     bucket_count: spy.NDBuffer
     bucket_offsets: spy.NDBuffer
     bucket_offset_total: spy.NDBuffer
-    raster_checkpoints: spy.NDBuffer
+    raster_checkpoints: spy.NDBuffer | None
     output_image: spy.Texture     # .a = 1 - final transmittance
     gaussian_count_per_pixel: spy.Texture
     cluster_visible: spy.NDBuffer
     cluster_aabb_min: spy.NDBuffer | None = None
     cluster_aabb_max: spy.NDBuffer | None = None
+    higs: HiGSResources | None = None
 
 
 @dataclass
@@ -594,6 +609,8 @@ def allocate_viewer(
     max_sort_pairs: int = DEFAULT_MAX_SORT_PAIRS,
     sh_rest_floats: int = 0,
     _allocator=None,
+    *,
+    higs: bool = False,
 ) -> GaussianBuffers:
     """Allocate only what the forward pass reads (several GB less than :func:`allocate`)."""
     types = _reflect_types(shared_data_module)
@@ -601,6 +618,21 @@ def allocate_viewer(
     num_tiles_x, num_tiles_y = _tile_grid(width, height)
     num_tiles = num_tiles_x * num_tiles_y
     max_buckets = max_raster_buckets(max_sort_pairs, num_tiles)
+    num_bins = num_tiles
+    hierarchy = None
+    if higs:
+        num_bins = ceil_div(width, HIGS_MACRO_WIDTH) * ceil_div(height, HIGS_MACRO_HEIGHT)
+        max_batches = ceil_div(max_sort_pairs, HIGS_BATCH_SIZE) + num_bins
+        hierarchy = HiGSResources(
+            batches=allocator.typed_buffer("higs.batches", "uint2", max_batches),
+            partials=allocator.typed_buffer(
+                "higs.partials", "float4", max_batches * HIGS_MACRO_WIDTH * HIGS_MACRO_HEIGHT),
+            active_masks=allocator.uint_buffer("higs.active_masks", max_batches),
+            dispatch_args=allocator.indirect_buffer("higs.dispatch_args"),
+            frame_status=allocator.uint_buffer("higs.frame_status", 2),
+            capacity=max_batches,
+        )
+        hierarchy.frame_status.copy_from_numpy(np.zeros(2, dtype=np.uint32))
 
     primitive_values = allocator.typed_buffer("primitive.values", types.gaussian, max_splats)
     active_count = allocator.uint_buffer("primitive.active_count", 1)
@@ -613,16 +645,16 @@ def allocate_viewer(
     tile_count = allocator.uint_buffer("tile_count_per_gaussian", max_splats)
     depth_order = _allocate_depth_order(allocator, max_splats)
     sort = _allocate_sort(allocator, max_sort_pairs)
-    tile_start = allocator.uint_buffer("tile_start", num_tiles)
-    tile_end = allocator.uint_buffer("tile_end", num_tiles)
-    bucket_count = allocator.uint_buffer("bucket_count", num_tiles)
-    bucket_offsets = allocator.uint_buffer("bucket_offsets", num_tiles)
+    tile_start = allocator.uint_buffer("tile_start", num_bins)
+    tile_end = allocator.uint_buffer("tile_end", num_bins)
+    bucket_count = allocator.uint_buffer("bucket_count", num_bins)
+    bucket_offsets = allocator.uint_buffer("bucket_offsets", num_bins)
     bucket_offset_total = allocator.uint_buffer("bucket_offset_total", 1)
-    raster_checkpoints = allocator.typed_buffer(
+    raster_checkpoints = None if higs else allocator.typed_buffer(
         "raster_checkpoints", "uint2", max_buckets * TILE_AREA)
     output_image = allocator.tex(spy.Format.rgba32_float, "output_image")
     gaussian_count_per_pixel = allocator.tex(spy.Format.r32_uint, "gaussian_count_per_pixel")
-    scan = _allocate_scan(allocator, max_splats, with_work=False)
+    scan = _allocate_scan(allocator, max(max_splats, num_bins), with_work=False)
     raster = RasterResources(
         projected_2d=projected_2d,
         blend_data=blend_data,
@@ -637,6 +669,7 @@ def allocate_viewer(
         output_image=output_image,
         gaussian_count_per_pixel=gaussian_count_per_pixel,
         cluster_visible=_all_clusters_visible(allocator, max_splats),
+        higs=hierarchy,
     )
 
     sh = None

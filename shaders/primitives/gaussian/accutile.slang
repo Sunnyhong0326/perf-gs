@@ -143,10 +143,6 @@ void computeExtremumOffsets(EllipseParams e, out float x_d_args, out float y_d_a
 
 // bin_count and bin_emit must enumerate identical tiles (else scan offsets misalign): both use these helpers.
 
-// The rasterizer's tile size: a shared contract with binning, not a tuning knob.
-static const uint ACCUTILE_TILE_W = TILE_WIDTH;
-static const uint ACCUTILE_TILE_H = TILE_HEIGHT;
-
 // True to iterate rows (loop ty, range tx), false for columns; the shorter axis means fewer strips.
 bool accuTileIterateRows(uint2 tile_min, uint2 tile_max)
 {
@@ -159,17 +155,17 @@ bool accuTileIterateRows(uint2 tile_min, uint2 tile_max)
 bool accuTileRowTiles(
     EllipseParams e, float2 mean_2d,
     float2 bbox_min, float2 bbox_max, float y_d_args,
-    uint ty, uint tile_min_x, uint tile_max_x,
+    uint2 tile_dim, uint ty, uint tile_min_x, uint tile_max_x,
     out uint tx_lo, out uint tx_hi)
 {
     tx_lo = 0u; tx_hi = 0u;
-    float row_y_bot = float(ty * ACCUTILE_TILE_H);
-    float row_y_top = float((ty + 1u) * ACCUTILE_TILE_H);
+    float row_y_bot = float(ty * tile_dim.y);
+    float row_y_top = float((ty + 1u) * tile_dim.y);
     float2 xr = accuTileRowXRange(e, mean_2d.y, bbox_min.x, bbox_max.x,
                                   y_d_args, mean_2d, row_y_bot, row_y_top);
     if (xr.x > xr.y) return false;   // sentinel: no intersection this row
-    tx_lo = max(uint(xr.x) / ACCUTILE_TILE_W, tile_min_x);
-    tx_hi = min(uint(xr.y) / ACCUTILE_TILE_W, tile_max_x);
+    tx_lo = max(uint(xr.x) / tile_dim.x, tile_min_x);
+    tx_hi = min(uint(xr.y) / tile_dim.x, tile_max_x);
     return tx_lo <= tx_hi;
 }
 
@@ -177,17 +173,17 @@ bool accuTileRowTiles(
 bool accuTileColTiles(
     EllipseParams e, float2 mean_2d,
     float2 bbox_min, float2 bbox_max, float x_d_args,
-    uint tx, uint tile_min_y, uint tile_max_y,
+    uint2 tile_dim, uint tx, uint tile_min_y, uint tile_max_y,
     out uint ty_lo, out uint ty_hi)
 {
     ty_lo = 0u; ty_hi = 0u;
-    float col_x_left  = float(tx * ACCUTILE_TILE_W);
-    float col_x_right = float((tx + 1u) * ACCUTILE_TILE_W);
+    float col_x_left  = float(tx * tile_dim.x);
+    float col_x_right = float((tx + 1u) * tile_dim.x);
     float2 yr = accuTileColYRange(e, mean_2d.x, bbox_min.y, bbox_max.y,
                                   x_d_args, mean_2d, col_x_left, col_x_right);
     if (yr.x > yr.y) return false;
-    ty_lo = max(uint(yr.x) / ACCUTILE_TILE_H, tile_min_y);
-    ty_hi = min(uint(yr.y) / ACCUTILE_TILE_H, tile_max_y);
+    ty_lo = max(uint(yr.x) / tile_dim.y, tile_min_y);
+    ty_hi = min(uint(yr.y) / tile_dim.y, tile_max_y);
     return ty_lo <= ty_hi;
 }
 

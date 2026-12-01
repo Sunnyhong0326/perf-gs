@@ -8,7 +8,13 @@ import numpy as np
 import slangpy as spy
 
 from trainer.backend.compute.algorithms import PrefixScan, RadixSort
-from trainer.backend.compute.execution import CLUSTER_SIZE, TILE_HEIGHT, TILE_WIDTH
+from trainer.backend.compute.execution import (
+    CLUSTER_SIZE,
+    HIGS_MACRO_HEIGHT,
+    HIGS_MACRO_WIDTH,
+    TILE_HEIGHT,
+    TILE_WIDTH,
+)
 from trainer.backend.compute.gpu import CommandRecorder
 from trainer.backend.compute.kernels import KernelLibrary
 from trainer.backend.compute.passes import ComputePass
@@ -16,6 +22,7 @@ from trainer.backend.memory.buffers import (
     PrimitiveStorage,
     RasterResources,
     SphericalHarmonicsResources,
+    ceil_div,
 )
 from trainer.common.lens import COS4_SRGB_EXPONENT
 from trainer.config.config import IterationContextualVariables, RasterConfig
@@ -40,8 +47,18 @@ class Rasterizer(ComputePass):
         "bin_emit": ("rasterize/tile_binned/bin_emit.slang", "binEmit"),
         "prepare_pair_args": ("densify/copy_active.slang", "prepareActiveCopyArgs"),
         "identify_tile_ranges": ("rasterize/tile_binned/tile_ranges.slang", "identifyTileRanges"),
+    }
+    TILE_KERNELS = {
         "bucket_count": ("rasterize/tile_binned/bucket_count.slang", "bucketCount"),
         "forward": ("rasterize/tile_binned/forward.slang", "forwardRasterize"),
+    }
+    HIGS_KERNELS = {
+        "higs_prepare_pairs": ("rasterize/higs/forward.slang", "higsPreparePairs"),
+        "higs_count": ("rasterize/higs/forward.slang", "higsCountBatches"),
+        "higs_prepare": ("rasterize/higs/forward.slang", "higsPrepareBatches"),
+        "higs_emit": ("rasterize/higs/forward.slang", "higsEmitBatches"),
+        "higs_raster": ("rasterize/higs/forward.slang", "higsRasterize"),
+        "higs_composite": ("rasterize/higs/forward.slang", "higsComposite"),
     }
     SH_KERNELS = {"sh_forward": ("rasterize/tile_binned/sh_forward.slang", "shForward")}
     CULL_KERNELS = {
@@ -55,7 +72,7 @@ class Rasterizer(ComputePass):
                  scan: PrefixScan, sort: RadixSort, config: RasterConfig,
                  width: int, height: int, num_tiles_x: int, num_tiles_y: int,
                  capacity: int) -> None:
-        extra = []
+        extra = [self.HIGS_KERNELS if raster.higs is not None else self.TILE_KERNELS]
         if sh is not None:
             extra.append(self.SH_KERNELS)
         if config.cluster_cull:
@@ -73,6 +90,12 @@ class Rasterizer(ComputePass):
         self.height = height
         self.num_tiles_x = num_tiles_x
         self.num_tiles_y = num_tiles_y
+        bin_width, bin_height = (
+            (HIGS_MACRO_WIDTH, HIGS_MACRO_HEIGHT) if raster.higs is not None else
+            (TILE_WIDTH, TILE_HEIGHT)
+        )
+        self._bin_tile_size = spy.uint2(bin_width, bin_height)
+        self._num_bins = ceil_div(width, bin_width) * ceil_div(height, bin_height)
         self._capacity = capacity
         self.camera_buffer = device.create_buffer(
             size=_CAMERA_BYTES,
@@ -101,19 +124,21 @@ class Rasterizer(ComputePass):
         self.upload_camera(camera)
         k, r = self._k, self.raster
         primitive, config = self._primitive, self.config
-        num_tiles, capacity = self.num_tiles, self._capacity
+        num_bins, capacity = self._num_bins, self._capacity
+        hierarchy = r.higs
 
         with self._marker_group("clear"):
-            self._dispatch(k.clear_textures, "clear_textures",
-                thread_count=[self.width, self.height, 1],
-                output_image=r.output_image,
-                gaussian_count_per_pixel=r.gaussian_count_per_pixel,
-                frame_dim=spy.uint2(self.width, self.height))
+            if hierarchy is None:
+                self._dispatch(k.clear_textures, "clear_textures",
+                    thread_count=[self.width, self.height, 1],
+                    output_image=r.output_image,
+                    gaussian_count_per_pixel=r.gaussian_count_per_pixel,
+                    frame_dim=spy.uint2(self.width, self.height))
             self._dispatch(k.clear_tile_ranges, "clear_tile_ranges",
-                thread_count=[num_tiles, 1, 1],
+                thread_count=[num_bins, 1, 1],
                 tile_start=r.tile_start.storage,
                 tile_end=r.tile_end.storage,
-                num_tiles=num_tiles)
+                num_tiles=num_bins)
 
         if config.cluster_cull:
             num_clusters = (capacity + CLUSTER_SIZE - 1) // CLUSTER_SIZE
@@ -151,6 +176,7 @@ class Rasterizer(ComputePass):
                 mip_enabled=1 if config.mip_enabled else 0,
                 kernel_size=config.kernel_size,
                 z_near=config.z_near_cull,
+                bin_tile_size=self._bin_tile_size,
                 max_splats=capacity)
 
         if self._sh is not None:
@@ -185,9 +211,14 @@ class Rasterizer(ComputePass):
         pair_count = self._scan.resources.total
         with self._marker_group("bin_emit"):
             args = r.depth_sort.dispatch_args  # depth sort is finished for this frame
-            self._dispatch(k.prepare_pair_args, "pair_dispatch_args", thread_count=[1, 1, 1],
-                count_buf=pair_count.storage, dispatch_args=args.storage,
-                record_words=1, max_splats=pairs.capacity)
+            if hierarchy is None:
+                self._dispatch(k.prepare_pair_args, "pair_dispatch_args", thread_count=[1, 1, 1],
+                    count_buf=pair_count.storage, dispatch_args=args.storage,
+                    record_words=1, max_splats=pairs.capacity)
+            else:
+                self._dispatch(k.higs_prepare_pairs, "pair_dispatch_args", thread_count=[1, 1, 1],
+                    count_buf=pair_count.storage, dispatch_args=args.storage,
+                    frame_status=hierarchy.frame_status.storage, max_sort_pairs=pairs.capacity)
             self._dispatch_indirect(k.bin_emit, "bin_emit", args,
                 blend_data=r.blend_data.storage,
                 camera=self.camera_buffer,
@@ -197,11 +228,12 @@ class Rasterizer(ComputePass):
                 pair_total=pair_count.storage,
                 tile_keys=pairs.keys_lo.storage,
                 values=pairs.values.storage,
+                bin_tile_size=self._bin_tile_size,
                 max_sort_pairs=pairs.capacity)
 
         with self._marker_group("radix_sort"):
             # Pairs arrive front to back, so the stable sort only needs the tile index's bits.
-            tile_bits = max(1, (num_tiles - 1).bit_length())
+            tile_bits = max(1, (num_bins - 1).bit_length())
             sorted_tiles, _, sorted_values = self._sort.sort(pair_count, key_bits=tile_bits)
 
         with self._marker_group("identify_tile_ranges"):
@@ -210,9 +242,13 @@ class Rasterizer(ComputePass):
                 tile_start=r.tile_start.storage,
                 tile_end=r.tile_end.storage,
                 n_buf=pair_count.storage,
-                num_tiles=num_tiles)
+                num_tiles=num_bins)
         self.sorted_values = sorted_values
+        if hierarchy is not None:
+            self._record_higs(contextual.hardness_value)
+            return
 
+        num_tiles = self.num_tiles
         with self._marker_group("bucket_scan"):
             self._dispatch(k.bucket_count, "bucket_count",
                 thread_count=[num_tiles, 1, 1],
@@ -238,3 +274,40 @@ class Rasterizer(ComputePass):
                 output_image=r.output_image,
                 gaussian_count_per_pixel=r.gaussian_count_per_pixel,
                 extinction_hardness=contextual.hardness_value)
+
+    def _record_higs(self, hardness: float) -> None:
+        k, r = self._k, self.raster
+        hierarchy = r.higs
+        assert hierarchy is not None
+        num_bins = self._num_bins
+        pair_capacity = self._sort.resources.capacity
+        with self._marker_group("higs_batches"):
+            self._dispatch(k.higs_count, "higs_count", thread_count=[num_bins, 1, 1],
+                tile_start=r.tile_start.storage, tile_end=r.tile_end.storage,
+                bucket_count=r.bucket_count.storage, num_tiles=num_bins)
+            self._scan.scan(n=num_bins, in_buf=r.bucket_count,
+                            out_buf=r.bucket_offsets, total_buf=r.bucket_offset_total)
+            self._dispatch(k.higs_prepare, "higs_prepare", thread_count=[1, 1, 1],
+                batch_total=r.bucket_offset_total.storage,
+                dispatch_args=hierarchy.dispatch_args.storage,
+                frame_status=hierarchy.frame_status.storage,
+                max_batches=hierarchy.capacity, max_sort_pairs=pair_capacity)
+            self._dispatch(k.higs_emit, "higs_emit", thread_count=[num_bins, 1, 1],
+                tile_start=r.tile_start.storage, tile_end=r.tile_end.storage,
+                batch_offsets=r.bucket_offsets.storage, batches=hierarchy.batches.storage,
+                num_tiles=num_bins, max_batches=hierarchy.capacity)
+        with self._marker_group("higs_raster"):
+            self._dispatch_indirect(k.higs_raster, "higs_raster", hierarchy.dispatch_args,
+                batch_total=r.bucket_offset_total.storage, batches=hierarchy.batches.storage,
+                tile_end=r.tile_end.storage, sorted_gaussian_ids=self.sorted_values.storage,
+                blend_data=r.blend_data.storage, camera=self.camera_buffer,
+                partials=hierarchy.partials.storage, active_masks=hierarchy.active_masks.storage,
+                frame_status=hierarchy.frame_status.storage, max_batches=hierarchy.capacity,
+                max_sort_pairs=pair_capacity, extinction_hardness=hardness)
+        with self._marker_group("higs_composite"):
+            self._dispatch(k.higs_composite, "higs_composite",
+                thread_count=[self.width, self.height, 1],
+                camera=self.camera_buffer, tile_start=r.tile_start.storage, tile_end=r.tile_end.storage,
+                batch_offsets=r.bucket_offsets.storage, partials=hierarchy.partials.storage,
+                active_masks=hierarchy.active_masks.storage, frame_status=hierarchy.frame_status.storage,
+                output_image=r.output_image, max_batches=hierarchy.capacity, max_sort_pairs=pair_capacity)
