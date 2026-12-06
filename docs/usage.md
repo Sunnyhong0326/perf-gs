@@ -98,6 +98,19 @@ python -m trainer.frontend.app --scene datasets/360_v2/room --run-name room_expo
 python scripts/debug/view_ply.py outputs/train/room_export/output.ply
 ```
 
+Pass `--renderer higs` to preview the experimental FP32 macro-tile renderer. The default is
+`tiled`. If a frame exceeds its pair capacity, the HiGS preview displays magenta. Increase
+`--max-sort-pairs` when the scene needs more room and GPU memory is available.
+
+For a fixed-model comparison with a Graphdeco camera export, run:
+
+```bash
+python scripts/debug/compare_higs.py model.ply cameras.json --views 0 10 --output comparison.json
+```
+
+The comparison fails on overflow, empty output, or non-finite pixels. It records linear render
+differences, GPU timing samples, and device allocation sizes for both renderers.
+
 The viewer restores the lens response recorded in the PLY. External renderers need the same camera intrinsics and radial gain to match playback. [PLY metadata and rendering formula](mipnerf360_3k.md#camera-response-and-ply-playback)
 
 ## Testing and diagnostics

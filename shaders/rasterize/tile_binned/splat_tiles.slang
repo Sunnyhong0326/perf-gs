@@ -21,9 +21,10 @@ struct SplatTiles
     float y_d_args;     // y-offset where the ellipse's x-extrema occur
     uint2 tile_min;
     uint2 tile_max;
+    uint2 tile_dim;
 
     // False when the splat never reaches the 1/255 floor or its box misses the frame.
-    static bool make(BlendData splat, float2 frame_dim, out SplatTiles st)
+    static bool make(BlendData splat, float2 frame_dim, uint2 tile_dim, out SplatTiles st)
     {
         st.mean_2d = splat.mean;
         float cutoff_q = splatCutoffQ(splat.amplitude, splat.opacity);
@@ -34,7 +35,7 @@ struct SplatTiles
         if (st.bbox_min.x >= st.bbox_max.x || st.bbox_min.y >= st.bbox_max.y)
             return false;
 
-        uint2 tile_dim = uint2(TILE_WIDTH, TILE_HEIGHT);
+        st.tile_dim = tile_dim;
         uint2 num_tiles = ((uint2)frame_dim + tile_dim - 1u) / tile_dim;
         st.tile_min = uint2(st.bbox_min) / tile_dim;
         st.tile_max = min(uint2(st.bbox_max) / tile_dim, num_tiles - 1u);
@@ -57,7 +58,7 @@ struct SplatTiles
             {
                 uint lo, hi;
                 if (!accuTileRowTiles(e, mean_2d, bbox_min, bbox_max, y_d_args,
-                                      ty, tile_min.x, tile_max.x, lo, hi))
+                                      tile_dim, ty, tile_min.x, tile_max.x, lo, hi))
                     continue;
                 uint n = hi - lo + 1u;
                 if (nth - count < n)
@@ -74,7 +75,7 @@ struct SplatTiles
             {
                 uint lo, hi;
                 if (!accuTileColTiles(e, mean_2d, bbox_min, bbox_max, x_d_args,
-                                      tx, tile_min.y, tile_max.y, lo, hi))
+                                      tile_dim, tx, tile_min.y, tile_max.y, lo, hi))
                     continue;
                 uint n = hi - lo + 1u;
                 if (nth - count < n)

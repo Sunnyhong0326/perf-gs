@@ -21,6 +21,7 @@ class RasterConfig:
     cluster_cull: bool = True
     mip_enabled: bool = False
     kernel_size: float = 0.3
+    higs: bool = False
 
 
 @dataclass(frozen=True)

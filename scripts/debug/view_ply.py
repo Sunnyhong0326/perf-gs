@@ -22,7 +22,9 @@ def main() -> None:
     ap.add_argument("--width", type=int, default=960)
     ap.add_argument("--height", type=int, default=540)
     ap.add_argument("--max-splats", type=int, default=1_000_000)
+    ap.add_argument("--max-sort-pairs", type=int)
     ap.add_argument("--backend", type=str, default="vulkan", choices=["vulkan", "d3d12"])
+    ap.add_argument("--renderer", choices=("tiled", "higs"), default="tiled")
     args = ap.parse_args()
 
     data = load_ply(args.ply)
@@ -36,16 +38,16 @@ def main() -> None:
 
     device = create_device(backend=args.backend)
     pipeline = TrainingPipeline(device=device, width=args.width, height=args.height,
-                        max_splats=max(args.max_splats, n),
-                        appearance_config=AppearanceConfig(sh_degree=sh_degree),
-                        initial_state=data, viewer_only=True)
+                                max_splats=n, max_sort_pairs=1,
+                                appearance_config=AppearanceConfig(sh_degree=sh_degree),
+                                initial_state=data, viewer_only=True)
     if sh_degree > 0:
         pipeline.set_active_sh_degree(data.get("active_sh_degree", sh_degree))
-
     viewer = Viewer(device, width=args.width, height=args.height,
                     max_splats=max(args.max_splats, n), hot_reload=True,
                     sh_degree=sh_degree, mip_enabled=pipeline.raster_config.mip_enabled,
-                    mip_kernel_size=pipeline.raster_config.kernel_size)
+                    mip_kernel_size=pipeline.raster_config.kernel_size, higs=args.renderer == "higs",
+                    max_sort_pairs=args.max_sort_pairs)
     viewer.update_gaussians(pipeline)
     # Static view: suppress the panel's "press Start Training" hint.
     viewer.set_training_active(True)
