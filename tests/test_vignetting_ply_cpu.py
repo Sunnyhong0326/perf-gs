@@ -17,7 +17,7 @@ def test_ply_header_roundtrip_preserves_payload_and_restores_pipeline_flag(tmp_p
     records["rot_quat"][:, 0] = 1
     records["mean"][:, 0] = [0.25, -0.5]
     pipe = SimpleNamespace(rasterizer=SimpleNamespace(natural_vignetting=False, config=RasterConfig()),
-                           active_sh_degree=0, viewer_only=False,
+                           active_sh_degree=0, viewer_only=False, ppisp=None,
                            buffers=SimpleNamespace(sh_enabled=False),
                            primitives=SimpleNamespace(read=lambda: records),
                            optimizer=SimpleNamespace(clear_state=lambda: None, reset=lambda: None),

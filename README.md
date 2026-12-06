@@ -1,5 +1,5 @@
 [![Project Page](https://img.shields.io/badge/Project-Page-blue.svg)](https://electronicarts.github.io/perf-gs/)
-[![Platforms: Windows and macOS](https://img.shields.io/badge/platforms-Windows%20%2B%20macOS-4A6B82)](#requirements)
+[![Platforms: Windows, Linux, and macOS](https://img.shields.io/badge/platforms-Windows%20%2B%20Linux%20%2B%20macOS-4A6B82)](#requirements)
 [![Languages: Python and Slang](https://img.shields.io/badge/languages-Python%20%2B%20Slang-CF7434)](#architecture-from-a-high-level)
 [![Backends: Vulkan and D3D12](https://img.shields.io/badge/backends-Vulkan%20%2B%20D3D12-355B3E)](#requirements)
 
@@ -30,7 +30,7 @@ To the best of our knowledge (as of November 2026), PERF-GS is the fastest open-
 
 ## Requirements
 
-- **OS & Python:** Python 3.10+. Tested on Windows 11 and macOS (Apple M2 via MoltenVK, unbenchmarked). Linux is not yet verified.
+- **OS & Python:** Python 3.10+. Tested on Windows 11, Linux (Vulkan), and macOS (Apple M2 via MoltenVK, unbenchmarked).
 - **GPU:** Tested on NVIDIA RTX 4050 Laptop (6 GB), RTX 4080 (16 GB), RTX 4090 (24 GB), AMD Radeon RX 7900 XT (20 GB), and Apple M2. Uses 64-bit integer atomics when supported (Vulkan/D3D12) and falls back to 32-bit fixed-point accumulators otherwise.
 - **VRAM:** *Balanced* uses ~2.8 GiB on Mip-NeRF 360 by streaming photos from system RAM. [Memory breakdown](docs/benchmarks.md#where-memory-goes)
 
@@ -75,6 +75,21 @@ python3 -m venv .venv
 MoltenVK lacks 64-bit buffer atomics, so PERF-GS automatically uses 32-bit fixed-point accumulators. Verified with a 3,000-step *Balanced* Truck run on Apple M2; other Apple Silicon generations and larger scenes are not yet benchmarked.
 
 ![PERF-GS completed a 3,000-step Balanced truck reconstruction on Apple M2](docs/assets/macos-moltenvk-truck.png)
+
+</details>
+
+<details>
+<summary><strong>Linux (Vulkan)</strong></summary>
+
+Ensure a Vulkan GPU driver and loader are installed (plus `zenity` or `kdialog` and `xdg-utils` for Hub file dialogs, and `colmap` on `PATH` or `--colmap-bin` if reconstructing raw photos):
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[dev]"
+.venv/bin/python -m trainer.frontend.app --hub
+```
+
+Automatic VRAM budgeting uses NVML (`libnvidia-ml.so.1`) on NVIDIA GPUs and DRM sysfs on AMD GPUs. Verified on Linux x86_64 with an NVIDIA RTX 4060 Laptop GPU (8 GB, Vulkan; unbenchmarked).
 
 </details>
 

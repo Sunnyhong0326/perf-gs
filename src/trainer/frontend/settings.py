@@ -105,6 +105,7 @@ class Setting:
 
 
 PRESET = "preset"
+RUN_SETTINGS = (PRESET, "iters", "ppisp")
 # Each preset's settings; explicit flags (or later panel edits) still override them.
 PRESETS: dict[str, dict[str, Any]] = {
     "ultrafast": {"max_splats": 1_850_000, "sh_band_interval": 500,
@@ -191,6 +192,10 @@ SETTINGS: tuple[Setting, ...] = (
                  "0 = off (no samples, empty graph).",
             minimum=0, maximum=10_000, speed=10, note="0 = off"),
 
+    Setting("ppisp", "PPISP photometric compensation", "appearance", bool, default=False,
+            about="Fit exposure, white balance and tone response for each training view.",
+            help="Fit per-view exposure, white balance and camera response during training "
+                 "(Deutsch et al., arXiv:2601.18336). Evaluation and export use canonical appearance."),
     Setting("sh_degree", "SH degree", "appearance", int, default=2,
             about="View-dependent colour (spherical harmonics) for shine and "
                   "reflections. SH3: about +0.3 dB, but ~40% slower and more memory.",
@@ -269,8 +274,9 @@ SETTINGS: tuple[Setting, ...] = (
                  "gradient stays an unbiased estimate of the full-image one and "
                  "the LR needs no retuning. The mask advances per CAMERA VISIT, "
                  "so repeat visits of one view walk the mask's temporal axis "
-                 "instead of resampling the same pixels. Requires the asset: "
-                 "python scripts/data/download_stbn.py (non-commercial license). "
+                 "instead of resampling the same pixels. Fetched automatically "
+                 "into .stbn/ on CLI runs (or via python scripts/data/download_stbn.py; "
+                 "non-commercial license). "
                  "Mutually exclusive with --backward-pixel-stride > 1.",
             minimum=0.02, maximum=1.0, speed=0.01, fmt="%.3f",
             note="1 = every pixel (off)"),

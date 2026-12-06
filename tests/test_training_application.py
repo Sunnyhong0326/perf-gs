@@ -235,6 +235,26 @@ def test_pipeline_factory_separates_configuration_ownership(monkeypatch) -> None
         sh_degree=0, band_interval=1000)
 
 
+def test_pipeline_factory_ensures_stbn_before_constructing_pipeline(monkeypatch) -> None:
+    order: list[str] = []
+    monkeypatch.setattr(
+        "trainer.frontend.factory.ensure_for_config",
+        lambda cfg: order.append(f"ensure:{cfg.source}:{cfg.pixel_fraction}"),
+    )
+    monkeypatch.setattr(
+        "trainer.frontend.factory.TrainingPipeline",
+        lambda **kwargs: order.append("pipeline") or "ok",
+    )
+    args = _parse("--preset", "ultrafast")
+    scene = Namespace(width=64, height=32)
+
+    assert create_pipeline(
+        device="device", gpu_lock="lock", scene=scene,
+        max_splats=123, config=RunConfig.from_args(args, 1.0),
+    ) == "ok"
+    assert order == ["ensure:nvidia:0.25", "pipeline"]
+
+
 def test_training_loop_presents_after_full_iteration() -> None:
     events = []
     loop = object.__new__(TrainingLoop)

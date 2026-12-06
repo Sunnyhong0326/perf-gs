@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Sequence
 from dataclasses import replace
 
 import numpy as np
@@ -28,6 +29,7 @@ from trainer.backend.optimize.regularization import Regularizer
 from trainer.backend.render.backward import RasterBackward
 from trainer.backend.render.losses import ImageLoss
 from trainer.backend.render.mip_filter import MipFilter
+from trainer.backend.render.ppisp import Ppisp
 from trainer.backend.render.rasterizer import Rasterizer
 from trainer.backend.render.stbn_mask import StbnMask
 from trainer.backend.render.targets import TargetImages
@@ -63,7 +65,7 @@ def default_sort_pairs(max_splats: int, viewer_only: bool = False) -> int:
 def estimate_pipeline_bytes(module: spy.Module, *, max_splats: int, width: int,
                             height: int, sh_degree: int, structure_aware: bool = False,
                             viewer_only: bool = False, max_sort_pairs: int | None = None,
-                            higs: bool = False) -> int:
+                            higs: bool = False, ppisp_view_count: int = 0) -> int:
     """Base GPU bytes a pipeline of this shape allocates (no GPU work)."""
     sizes = {"max_splats": max_splats, "width": width, "height": height,
              "max_sort_pairs": max_sort_pairs or default_sort_pairs(max_splats, viewer_only),
@@ -72,6 +74,7 @@ def estimate_pipeline_bytes(module: spy.Module, *, max_splats: int, width: int,
         sizes["higs"] = higs
     else:
         sizes["structure_aware"] = structure_aware
+        sizes["ppisp_view_count"] = ppisp_view_count
     return buffers.estimate_allocation_bytes(module, viewer_only=viewer_only, **sizes)
 
 
@@ -101,6 +104,7 @@ class TrainingPipeline:
         use_flat_bucket_backward: bool = True,
         densify_mode: DensificationMode = DensificationMode.SIMPLE,
         slang_session: spy.SlangSession | None = None,
+        ppisp_views: Sequence[int] = (),
     ) -> None:
         self.device = device
         self.slang_session = device.slang_session if slang_session is None else slang_session
@@ -134,6 +138,7 @@ class TrainingPipeline:
         self.use_flat_bucket_backward = use_flat_bucket_backward
         self._sh_rest_floats = sh_rest_coeffs(self.appearance_config.sh_degree) * 3
         self._structure_aware = densify_mode == DensificationMode.STRUCTURE_AWARE
+        self._ppisp_views = () if viewer_only else tuple(ppisp_views)
 
         self.stbn = (StbnMask.disabled(device) if viewer_only
                      else StbnMask.for_config(device, self.stbn_config))
@@ -149,6 +154,8 @@ class TrainingPipeline:
             if not self.viewer_only:
                 self.optimizer.zero_grad()
                 self.densify_stats.clear()
+        elif self.ppisp is not None:
+            self.ppisp.reset()
         if self.structure_densifier is not None:
             self.structure_densifier.clear_scores()
 
@@ -159,6 +166,7 @@ class TrainingPipeline:
             sizes["higs"] = self.raster_config.higs
         else:
             sizes["structure_aware"] = self._structure_aware
+            sizes["ppisp_view_count"] = len(self._ppisp_views)
         return sizes
 
     def _allocate(self) -> buffers.GaussianBuffers:
@@ -186,6 +194,7 @@ class TrainingPipeline:
         self.optimizer = self.densify_stats = self.mip_filter = self.opacity_reset = None
         self.simple_densifier = self.structure_densifier = self.morton = None
         self.removal_pruner = None
+        self.ppisp = None
         if self.viewer_only:
             return
 
@@ -194,6 +203,9 @@ class TrainingPipeline:
                                     self.width, self.height)
         self.loss = ImageLoss(commands, kernels, resources=b.loss, width=self.width,
                               height=self.height, config=self.loss_config)
+        if b.ppisp is not None:
+            self.ppisp = Ppisp(commands, kernels, resources=b.ppisp, width=self.width,
+                              height=self.height, views=self._ppisp_views)
         self.backward = RasterBackward(
             commands, kernels, rasterizer=self.rasterizer, primitive=b.primitive,
             raster=b.raster, backward=b.backward, gradients=b.gradients,
@@ -279,6 +291,8 @@ class TrainingPipeline:
         if not self.viewer_only and reset_optimizer:
             self.optimizer.clear_state()
             self.optimizer.reset()
+            if self.ppisp is not None:
+                self.ppisp.reset()
         if self.buffers.sh_enabled:
             if (not self.viewer_only and reset_optimizer) or features_rest is None:
                 self.primitives.clear_features_rest()
@@ -314,9 +328,10 @@ class TrainingPipeline:
     def record_forward(self, camera: Camera, contextual: IterationContextualVariables) -> None:
         self.rasterizer.record(camera, contextual)
 
-    def record_loss(self, contextual: IterationContextualVariables) -> None:
+    def record_loss(self, contextual: IterationContextualVariables, *,
+                    rendered: spy.Texture | None = None) -> None:
         self.targets.flush()
-        self.loss.record(rendered=self.buffers.raster.output_image,
+        self.loss.record(rendered=self.buffers.raster.output_image if rendered is None else rendered,
                          target=self.targets.active,
                          stbn_kwargs=self._stbn_kwargs(contextual))
 
@@ -344,18 +359,28 @@ class TrainingPipeline:
             contextual = self._current_render_state()
         self.set_extinction_hardness(contextual.hardness_value)
         self.set_active_sh_degree(contextual.sh_degree)
+        step = self.iteration
+        ppisp = self.ppisp
+        slot = ppisp.slot(contextual.ppisp_view_index, step) if ppisp is not None else None
+        output = self.buffers.raster.output_image
+        gradient = self.buffers.loss.image_gradient
         group = self.commands.marker_group
         with self.commands.recording("train_step"):
             with group("forward"):
                 self.record_forward(camera, contextual)
             with group("loss"):
-                self.record_loss(contextual)
+                rendered = ppisp.record_forward(output, slot) if slot is not None else output
+                self.record_loss(contextual, rendered=rendered)
             with group("backward"):
+                if slot is not None:
+                    ppisp.record_backward(output, gradient, slot)
                 self.record_backward(contextual)
             with group("regularization"):
                 self.regularizer.record()
             with group("adam"):
                 self.optimizer.record(lrs, contextual.sh_degree)
+                if slot is not None:
+                    ppisp.record_step(slot, step, update=lrs.color != 0.0)
 
     def rasterize(self, camera: Camera,
                   contextual: IterationContextualVariables | None = None) -> None:

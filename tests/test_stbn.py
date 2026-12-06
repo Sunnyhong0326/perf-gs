@@ -292,11 +292,13 @@ def test_spec_rejects_layouts_the_shaders_cannot_index() -> None:
         stbn.StbnSpec(source="perlin")
 
 
-def test_missing_asset_names_the_fetch_script() -> None:
-    """The asset is an opt-in download, so its absence has to be actionable."""
+def test_missing_asset_names_the_fetch_script(tmp_path) -> None:
+    """The asset is an external download, so its absence has to be actionable even via load_or_build."""
     spec = stbn.StbnSpec(path="does/not/exist.npy")
     with pytest.raises(FileNotFoundError, match="download_stbn"):
         stbn.load_scalar_volume(spec)
+    with pytest.raises(FileNotFoundError, match="download_stbn"):
+        stbn.load_or_build(spec, tmp_path / "cache")
 
 
 # ---------------------------------------------------------- blue-noise quality
@@ -421,3 +423,133 @@ def test_corrupt_cache_entry_is_rebuilt_not_raised(tmp_path) -> None:
     expected = stbn.load_or_build(spec, tmp_path)
     (tmp_path / f"{spec.cache_key()}.npy").write_bytes(b"not an npy")
     assert np.array_equal(stbn.load_or_build(spec, tmp_path), expected)
+
+
+def test_default_cache_dir_falls_back_to_cwd_from_clean_worktree(tmp_path, monkeypatch) -> None:
+    """A detached git worktree has pyproject.toml but no .stbn/; when launched with
+    cwd at the main checkout (e.g. benchmark_check.py --base), reuse cwd/.stbn."""
+    fake_wt = tmp_path / "wt"
+    fake_file = fake_wt / "src" / "trainer" / "backend" / "render" / "stbn_table.py"
+    fake_file.parent.mkdir(parents=True)
+    fake_file.write_text("# stub\n", encoding="utf-8")
+    (fake_wt / "pyproject.toml").write_text("[project]\nname = 'perf-gs'\n", encoding="utf-8")
+
+    main_repo = tmp_path / "main"
+    main_repo.mkdir()
+    monkeypatch.setattr(stbn, "__file__", str(fake_file))
+    monkeypatch.chdir(main_repo)
+
+    # Fresh checkout with no .stbn anywhere still defaults to the code checkout root.
+    assert stbn.default_cache_dir() == fake_wt / ".stbn"
+
+    # Once the main checkout has the volume, a clean worktree falls back to cwd/.stbn.
+    vol = stbn.nvidia_volume_path(main_repo / ".stbn")
+    vol.parent.mkdir(parents=True)
+    np.save(vol, np.zeros((stbn.NVIDIA_SLICES, stbn.NVIDIA_HEIGHT, stbn.NVIDIA_WIDTH), dtype=np.uint8))
+    assert stbn.default_cache_dir() == main_repo / ".stbn"
+
+
+def _make_fake_stbn_zip_bytes() -> bytes:
+    import io
+    import zipfile
+    from PIL import Image
+    from trainer.frontend import stbn_download
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for idx in range(stbn.NVIDIA_SLICES):
+            arr = np.full((stbn.NVIDIA_HEIGHT, stbn.NVIDIA_WIDTH), idx, dtype=np.uint8)
+            img_buf = io.BytesIO()
+            Image.fromarray(arr, mode="L").save(img_buf, format="PNG")
+            zf.writestr(stbn_download.SLICE_TEMPLATE.format(index=idx), img_buf.getvalue())
+    return buf.getvalue()
+
+
+def test_ensure_for_config_downloads_and_repairs_corrupt_assets(tmp_path, monkeypatch) -> None:
+    from trainer.config.config import StbnConfig
+    from trainer.frontend import stbn_download
+
+    zip_bytes = _make_fake_stbn_zip_bytes()
+    fetches: list[str] = []
+
+    def fake_fetch(url, dest, log, *, progress=True, retries=3):
+        fetches.append(url)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if url == stbn_download.ASSET_ZIP_URL:
+            dest.write_bytes(zip_bytes)
+        else:
+            dest.write_text("NVIDIA Non-Commercial License\n", encoding="utf-8")
+
+    monkeypatch.setattr(stbn_download, "_fetch", fake_fetch)
+
+    # Disabled / white / explicit file_path configs never trigger downloads.
+    assert stbn_download.ensure_for_config(StbnConfig(pixel_fraction=1.0), cache_dir=tmp_path) is None
+    assert stbn_download.ensure_for_config(
+        StbnConfig(pixel_fraction=0.25, source="white"), cache_dir=tmp_path
+    ) is None
+    assert stbn_download.ensure_for_config(
+        StbnConfig(pixel_fraction=0.25, file_path="custom.npy"), cache_dir=tmp_path
+    ) is None
+    assert fetches == []
+
+    # Missing asset -> downloaded automatically and verified.
+    cfg = StbnConfig(pixel_fraction=0.25, source="nvidia")
+    vol_path = stbn_download.ensure_for_config(cfg, cache_dir=tmp_path, log=lambda _m: None)
+    assert vol_path == stbn.nvidia_volume_path(tmp_path)
+    assert stbn_download.is_valid_nvidia_volume(vol_path)
+    assert len(fetches) == 2
+
+    # Second call with valid asset -> no network traffic.
+    fetches.clear()
+    assert stbn_download.ensure_for_config(cfg, cache_dir=tmp_path, log=lambda _m: None) == vol_path
+    assert fetches == []
+
+    # Truncated volume + corrupt leftover zip -> self-heals on next ensure_for_config call.
+    vol_path.write_bytes(b"corrupt")
+    bad_zip = tmp_path / "download" / "STBN.zip"
+    bad_zip.parent.mkdir(parents=True, exist_ok=True)
+    bad_zip.write_bytes(b"not a zip")
+    repaired = stbn_download.ensure_for_config(cfg, cache_dir=tmp_path, log=lambda _m: None)
+    assert repaired == vol_path
+    assert stbn_download.is_valid_nvidia_volume(vol_path)
+
+
+def test_fetch_retries_transient_network_errors(tmp_path, monkeypatch) -> None:
+    import io
+    import urllib.error
+    from trainer.frontend import stbn_download
+
+    calls = 0
+    payload = b"ok-payload"
+
+    class _FakeResp:
+        status = 200
+        headers = {"Content-Length": str(len(payload))}
+
+        def __init__(self) -> None:
+            self._stream = io.BytesIO(payload)
+
+        def read(self, n: int) -> bytes:
+            return self._stream.read(n)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def flaky_urlopen(request, timeout=60):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise urllib.error.URLError("transient reset")
+        return _FakeResp()
+
+    monkeypatch.setattr(stbn_download.urllib.request, "urlopen", flaky_urlopen)
+    monkeypatch.setattr(stbn_download.time, "sleep", lambda _s: None)
+
+    dest = tmp_path / "out.bin"
+    stbn_download._fetch("https://example.invalid/stbn", dest, lambda _m: None, retries=2)
+    assert calls == 2
+    assert dest.read_bytes() == payload
+

@@ -37,6 +37,13 @@ def font_scale(dpi_scale: float) -> float:
 def query_dpi() -> float | None:
     """The primary monitor's effective dpi as GLFW (and so sgl's font atlas) sees it, or None if unknown."""
     if sys.platform != "win32":
+        try:
+            import slangpy as spy
+            factor = float(spy.platform.display_scale_factor())
+            if math.isfinite(factor) and factor > 0.0:
+                return factor * BASE_DPI
+        except Exception:       # noqa: BLE001 - a UI nicety must never break startup
+            return None
         return None
     try:
         import ctypes

@@ -40,6 +40,8 @@ ETA_ACCUM_COMPONENTS = ("n_high", "n_low", "max_x", "max_y", "max_z")
 
 # Full-resolution indoor training can exceed 15.5M splat/tile pairs in one view.
 DEFAULT_MAX_SORT_PAIRS = 16_776_960
+PPISP_PARAMS = 6
+PPISP_GRADIENT_SHARDS = 64
 
 
 def ceil_div(a: int, b: int) -> int:
@@ -207,6 +209,14 @@ class LossResources:
 
 
 @dataclass
+class PpispResources:
+    image: spy.Texture
+    params: spy.NDBuffer             # one row per training view, then the parameter mean
+    moments: spy.NDBuffer
+    gradients: spy.NDBuffer          # sharded sums for the active view
+
+
+@dataclass
 class DensificationResources:
     grad_mean_2d_mag: spy.NDBuffer
     visibility_count: spy.NDBuffer
@@ -292,6 +302,7 @@ class GaussianBuffers:
     backward: BackwardResources | None = None
     gradients: GradientResources | None = None
     loss: LossResources | None = None
+    ppisp: PpispResources | None = None
     adam: AdamResources | None = None
     densification: DensificationResources | None = None
     mip: MipResources | None = None
@@ -456,6 +467,8 @@ def allocate(
     sh_rest_floats: int = 0,
     structure_aware: bool = False,
     _allocator=None,
+    *,
+    ppisp_view_count: int = 0,
 ) -> GaussianBuffers:
     """Allocate everything forward, backward, Adam and densification use."""
     types = _reflect_types(shared_data_module)
@@ -496,6 +509,14 @@ def allocate(
         ssim_m2=allocator.tex(spy.Format.rgba32_float, "ssim_m2"),
         ssim_m3=allocator.tex(spy.Format.rgba32_float, "ssim_m3"),
     )
+    ppisp = None
+    if ppisp_view_count:
+        ppisp = PpispResources(
+            image=allocator.tex(spy.Format.rgba32_float, "ppisp_image"),
+            params=allocator.typed_buffer("ppisp.params", "float", (ppisp_view_count + 1) * PPISP_PARAMS),
+            moments=allocator.typed_buffer("ppisp.moments", "float", ppisp_view_count * PPISP_PARAMS * 2),
+            gradients=allocator.fixed_buffer("ppisp.gradients", PPISP_GRADIENT_SHARDS * PPISP_PARAMS),
+        )
     grad_params = {name: allocator.fixed_buffer(f"grad_buffers[{name}]", max_splats)
                    for name in GRAD_SCALAR_COMPONENTS}
     grad_seeds = {name: allocator.fixed_buffer(f"grad_2d_seed_buffers[{name}]", max_splats)
@@ -597,6 +618,7 @@ def allocate(
         primitive=primitive, scan=scan, sort=sort, raster=raster, sh=sh,
         backward=backward, gradients=gradients, loss=loss, adam=adam,
         densification=densification, mip=mip, eta=eta, structure=structure,
+        ppisp=ppisp,
     )
 
 

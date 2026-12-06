@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 import benchmark_check as gate
 
@@ -130,3 +131,91 @@ def test_snapshot_roundtrip_and_offline_cli_exit_code(tmp_path, capsys) -> None:
 
     assert gate.main(["--compare", str(base_file), str(bad_file)]) == 1
     assert "### Benchmark Gate: **FAIL**" in capsys.readouterr().out
+
+
+def test_ensure_stbn_assets_downloads_once_and_mirrors_to_worktree(tmp_path, monkeypatch) -> None:
+    import numpy as np
+    from trainer.backend.render import stbn_table
+    from trainer.frontend import stbn_download
+
+    repo_root = tmp_path / "repo"
+    worktree = tmp_path / "wt"
+    repo_root.mkdir()
+    worktree.mkdir()
+
+    downloads: list[Path] = []
+
+    def fake_download(cache_dir=None, *, force=False, keep_zip=False, log=print):
+        target = stbn_table.nvidia_volume_path(cache_dir)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        vol = np.zeros(
+            (stbn_table.NVIDIA_SLICES, stbn_table.NVIDIA_HEIGHT, stbn_table.NVIDIA_WIDTH),
+            dtype=np.uint8,
+        )
+        np.save(target, vol)
+        downloads.append(Path(cache_dir))
+        return target
+
+    monkeypatch.setattr(stbn_download, "download", fake_download)
+
+    vol = gate.ensure_stbn_assets(dataset_root=repo_root, code_root=worktree)
+    assert vol == stbn_table.nvidia_volume_path(repo_root / ".stbn")
+    assert len(downloads) == 1
+    assert stbn_download.is_valid_nvidia_volume(stbn_table.nvidia_volume_path(repo_root / ".stbn"))
+    assert stbn_download.is_valid_nvidia_volume(stbn_table.nvidia_volume_path(worktree / ".stbn"))
+
+    # Subsequent calls reuse the populated cache without downloading again.
+    gate.ensure_stbn_assets(dataset_root=repo_root, code_root=worktree)
+    assert len(downloads) == 1
+
+
+def test_run_suite_ensures_stbn_only_for_uncached_stbn_presets(tmp_path, monkeypatch) -> None:
+    import json
+    import subprocess
+
+    dataset_root = tmp_path / "repo"
+    code_root = tmp_path / "wt"
+    (dataset_root / "datasets" / "360_v2" / "bicycle").mkdir(parents=True)
+    (code_root / "src").mkdir(parents=True)
+
+    monkeypatch.setattr(gate, "source_fingerprint", lambda _root: ("deadbeef00", "1234567890"))
+    ensured: list[tuple[Path, Path | None]] = []
+    monkeypatch.setattr(
+        gate,
+        "ensure_stbn_assets",
+        lambda dataset_root=gate.REPO_ROOT, code_root=None: ensured.append((dataset_root, code_root)),
+    )
+
+    def fake_run(cmd, cwd, env, check):
+        run_name = cmd[cmd.index("--run-name") + 1]
+        out_dir = Path(cwd) / "outputs" / "train" / run_name
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "run_report.json").write_text(json.dumps({
+            "timing": {"train_wall_s": 10.0},
+            "quality": {"psnr_srgb": 27.0, "ssim_srgb": 0.8},
+            "model": {"n_gaussians": 1_000_000},
+            "iters_completed": 3000,
+            "device": {"adapter_name": "Test GPU"},
+        }), encoding="utf-8")
+        (out_dir / "test_psnr.json").write_text(json.dumps({
+            "vram_usage_bytes": 1024**3,
+            "sort_overflows": 0,
+            "heldout_sort_overflows": 0,
+        }), encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(gate.subprocess, "run", fake_run)
+
+    # Balanced does not use STBN -> ensure_stbn_assets not called.
+    gate.run_suite(code_root, ["bicycle"], ["balanced"], dataset_root=dataset_root)
+    assert ensured == []
+
+    # Uncached ultrafast run -> ensure_stbn_assets called once with both roots.
+    gate.run_suite(code_root, ["bicycle"], ["ultrafast"], dataset_root=dataset_root)
+    assert ensured == [(dataset_root, code_root)]
+
+    # Cached ultrafast re-run without --force -> ensure_stbn_assets not called again.
+    ensured.clear()
+    gate.run_suite(code_root, ["bicycle"], ["ultrafast"], dataset_root=dataset_root)
+    assert ensured == []
+

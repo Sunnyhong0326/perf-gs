@@ -64,6 +64,7 @@ class RunConfig:
     position_lr_max_steps: int
     # Scale and rotation LR multipliers at the first and the last step.
     scale_rotation_lr_decay: tuple[float, float]
+    ppisp: bool = False
 
     @classmethod
     def from_args(cls, args: argparse.Namespace, scene_extent: float) -> RunConfig:
@@ -113,6 +114,7 @@ class RunConfig:
             position_lr_max_steps=(schedule.optimization_steps if args.position_lr_max_steps <= 0
                                    else args.position_lr_max_steps),
             scale_rotation_lr_decay=scale_rotation_lr_decay,
+            ppisp=args.ppisp,
         )
 
 

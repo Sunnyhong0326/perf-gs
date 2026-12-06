@@ -17,6 +17,7 @@ from trainer.config.config import ShaderSpecialization
 from trainer.config.config_types import SplatKernel
 from trainer.config.resolve import RunConfig, shader_specialization
 from trainer.frontend.scene import SceneContext
+from trainer.frontend.stbn_download import ensure_for_config
 
 
 def shader_defines(spec: ShaderSpecialization) -> dict[str, str] | None:
@@ -86,6 +87,7 @@ def create_pipeline(*, device: spy.Device, gpu_lock: Any, scene: SceneContext,
                     max_splats: int, config: RunConfig, max_sort_pairs: int | None = None,
                     initial_state: dict | None = None,
                     slang_session: spy.SlangSession | None = None) -> TrainingPipeline:
+    ensure_for_config(config.stbn)
     capacity_override = {} if max_sort_pairs is None else {"max_sort_pairs": max_sort_pairs}
     return TrainingPipeline(
         device=device,
@@ -98,6 +100,7 @@ def create_pipeline(*, device: spy.Device, gpu_lock: Any, scene: SceneContext,
         regularization_config=config.regularization,
         appearance_config=config.appearance,
         stbn_config=config.stbn,
+        ppisp_views=scene.train_indices if config.ppisp else (),
         initial_state=initial_state,
         densify_mode=config.densify_mode,
         slang_session=slang_session,

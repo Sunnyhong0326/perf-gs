@@ -259,8 +259,8 @@ def build_parser() -> argparse.ArgumentParser:
     _shared(parser, "stream_every")
     parser.add_argument("--vram-budget-gib", type=float, default=0.0,
                     help="GPU memory this process may use, in GiB. 0 (default) = "
-                         "the budget Windows (DXGI) grants the process; no limit "
-                         "where that is unavailable. --max-splats is lowered "
+                         "the platform VRAM budget (DXGI on Windows, NVML/sysfs on "
+                         "Linux); no limit where unavailable. --max-splats is lowered "
                          "(with a warning) when it would not fit.")
     _shared(parser, "image_residency")
     _shared(parser, "adam_moments")
@@ -277,6 +277,7 @@ def build_parser() -> argparse.ArgumentParser:
                          "with --mip-splatting; vanilla uses 0.3 with no compensation.")
     _shared(parser, "sh_degree")
     _shared(parser, "sh_band_interval")
+    _shared(parser, "ppisp")
     parser.add_argument("--sample-mode", type=str, default="sadgs", choices=["ours", "sadgs"],
                     help="per-iteration train-camera draw. 'ours': "
                          "np.random.default_rng(seed).integers over the name-sorted "
@@ -369,8 +370,8 @@ def build_parser() -> argparse.ArgumentParser:
                     choices=["nvidia", "white", "file"],
                     help="Where the spatiotemporal blue noise comes from. "
                          "'nvidia' (default): the pregenerated scalar STBN from "
-                         "github.com/NVIDIA-RTX/STBN, fetched by "
-                         "scripts/data/download_stbn.py (NON-COMMERCIAL license). "
+                         "github.com/NVIDIA-RTX/STBN, fetched on demand into .stbn/ "
+                         "(or ahead of time via scripts/data/download_stbn.py; NON-COMMERCIAL license). "
                          "'white': independent random per-tile permutations - the "
                          "CONTROL that isolates what the blue-noise arrangement "
                          "buys, since it shares the exact per-tile count and every "

@@ -16,6 +16,7 @@ from trainer.frontend.settings import (
     FLOAT,
     GROUPS,
     INT,
+    RUN_SETTINGS,
     SETTINGS_MAP,
     Setting,
     TrainingSetup,
@@ -348,9 +349,6 @@ def result_section(panel: Panel, view: View, actions: Actions) -> None:
     inline_error(panel, lambda: view.result_error, title="Export failed")
 
 
-RUN_SETTINGS = ("preset", "iters")
-
-
 def configuration_section(panel: Panel, view: View, setup: TrainingSetup, *,
                           show_all: Callable[[], bool],
                           toggle_all: Callable[[bool], None]) -> None:
@@ -392,9 +390,10 @@ def _setting_widget(panel: Panel, view: View, setup: TrainingSetup,
     if setting.kind == BOOL:
         panel.checkbox(f"  {setting.caption}",
                        lambda s=setting: bool(setup.get(s.setting_name)),
-                       write, enabled=editable)
-        note(panel, setting.about, lines=3)
-        note(panel, setting.note, lines=2, visible=lambda: bool(setting.note))
+                       write, enabled=editable, visible=visible)
+        note(panel, setting.about, lines=3, visible=visible)
+        note(panel, setting.note, lines=2,
+             visible=lambda: bool(setting.note) and (visible is None or visible()))
         return
     binds = {"enabled": editable}
     if visible is None:

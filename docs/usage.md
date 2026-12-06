@@ -10,7 +10,7 @@ The benchmark workstations ran Windows, Python 3.11.9, SlangPy 0.42.0 and Vulkan
 
 - If PowerShell opens the Microsoft Store or reports “Python was not found,” run `.\.venv\Scripts\python.exe -m trainer.frontend.app --hub` from the checkout. This uses the installed benchmark environment directly. For a fresh checkout, follow the [Windows setup](../README.md#quickstart).
 - If Python cannot find `trainer`, run `python -m pip install -e .` from the repository root using the same Python that launches the hub.
-- If the window closes during GPU setup, open the `errors.log` path printed in the terminal. On Windows you can also start the hub with `python -m trainer.frontend.app --hub --backend d3d12` to use Direct3D 12.
+- If the window closes during GPU setup, open the `errors.log` path printed in the terminal. On Windows you can also start the hub with `python -m trainer.frontend.app --hub --backend d3d12` to use Direct3D 12. On Linux, install `zenity` or `kdialog` and `xdg-utils` for Hub file dialogs, and install `colmap` on `PATH` (or pass `--colmap-bin`) to reconstruct raw photo folders.
 
 ## Datasets
 
@@ -26,7 +26,7 @@ The optional download helpers use the dataset authors’ archives. Paths below a
 
 Both helpers skip complete datasets. Use `--dest DIR` to choose the parent directory, `--keep-zip` to retain the archive, or `--force` to download again.
 
-Sparse pixel supervision with NVIDIA’s spatiotemporal blue-noise masks requires a separate download. From a checkout, `python scripts/data/download_stbn.py` puts the masks in `.stbn/`. A wheel installation looks for the cache in the working directory. [Mask sources and asset terms](stbn_pixel_sampling.md)
+Sparse pixel supervision with NVIDIA’s spatiotemporal blue-noise masks caches the masks in `.stbn/` (or in the working directory for a wheel installation). CLI and benchmark runs fetch them automatically on first use, the hub prompts before downloading, and `python scripts/data/download_stbn.py` pre-populates the cache ahead of time. [Mask sources and asset terms](stbn_pixel_sampling.md)
 
 ## Training
 
@@ -43,7 +43,7 @@ Choose a preset with `--preset` or in the viewer. All presets use stereo matches
 | `quality` | 3,500 | 3 | 100% | 4.00M | 75% target | Streamed |
 | `quality+` | Until convergence | 3 | 100% | 4.00M | 75% target | Streamed |
 
-Ultrafast renders at the full selected image dimensions and samples the pixel gradients. Download NVIDIA’s masks once with `python scripts/data/download_stbn.py`. Balanced, Quality and Quality+ use every pixel and need no mask download. [STBN asset terms](stbn_pixel_sampling.md)
+Ultrafast renders at the full selected image dimensions and samples the pixel gradients, fetching NVIDIA’s masks into `.stbn/` on first CLI use if not already cached via `python scripts/data/download_stbn.py`. Balanced, Quality and Quality+ use every pixel and need no mask download. [STBN asset terms](stbn_pixel_sampling.md)
 
 All presets use structure-aware densification. It compares a Gaussian’s projected axes with local image detail across training views, then splits it along axes that cover too much detail. The CLI also supports threshold-based 3DGS splitting with `--densify-mode simple` and a fixed set of Gaussians with `--densify-mode none`. [SAD-GS](#ref-sadgs) · [Split and prune decisions](../shaders/densify/decide_actions_structure.slang)
 

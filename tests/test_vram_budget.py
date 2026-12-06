@@ -9,10 +9,13 @@ import numpy as np
 import pytest
 import slangpy as spy
 from _colmap_testkit import write_colmap_scene
+from _gpu_testkit import get_gpu_device
 from _pipeline_testkit import TestPipeline
 
 from trainer.backend.densify.structure_tensor import StructureTensor
 from trainer.backend.memory import budget
+from trainer.backend.platform import linux as linux_platform
+from trainer.backend.platform import query_video_memory as platform_query_video_memory
 from trainer.backend.platform.dxgi import query_video_memory
 from trainer.backend.render.pipeline import TrainingPipeline, default_sort_pairs, estimate_pipeline_bytes
 from trainer.config.config import AdamLRs, LossConfig
@@ -71,6 +74,38 @@ def test_query_video_memory_reports_this_process() -> None:
     measured = query_video_memory("no such adapter")   # falls back to the largest GPU
     assert measured is not None
     assert measured[0] > 0 and measured[1] >= 0
+
+
+def test_linux_amd_sysfs_probe_parses_vram_and_ignores_non_amd(tmp_path) -> None:
+    intel_dev = tmp_path / "card0" / "device"
+    intel_dev.mkdir(parents=True)
+    (intel_dev / "vendor").write_text("0x8086\n", encoding="utf-8")
+
+    amd_dev = tmp_path / "card1" / "device"
+    amd_dev.mkdir(parents=True)
+    (amd_dev / "vendor").write_text("0x1002\n", encoding="utf-8")
+    (amd_dev / "mem_info_vram_total").write_text(str(20 * GIB), encoding="utf-8")
+    (amd_dev / "mem_info_vram_used").write_text(str(2 * GIB), encoding="utf-8")
+
+    assert linux_platform._query_amd_sysfs("AMD Radeon RX 7900 XT", drm_root=tmp_path) == (20 * GIB, 2 * GIB)
+    assert linux_platform._query_amd_sysfs("Intel(R) Graphics", drm_root=tmp_path) is None
+
+
+def test_linux_query_video_memory_ignores_software_and_igpu_adapters(monkeypatch) -> None:
+    monkeypatch.setattr(linux_platform.sys, "platform", "linux")
+    assert linux_platform.query_video_memory("llvmpipe (LLVM 15.0.7, 256 bits)") is None
+    assert linux_platform.query_video_memory("Intel(R) Graphics (RPL-S)") is None
+
+
+@pytest.mark.gpu
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux-only")
+def test_linux_query_video_memory_reports_discrete_vulkan_adapter() -> None:
+    name = get_gpu_device("vulkan").info.adapter_name
+    if not any(vendor in name.lower() for vendor in ("nvidia", "amd", "radeon")):
+        pytest.skip(f"No discrete NVIDIA/AMD adapter probe for {name!r}")
+    measured = platform_query_video_memory(name)
+    assert measured is not None
+    assert measured[0] > 0 and 0 <= measured[1] <= measured[0]
 
 
 def test_allocated_bytes_cover_the_planned_allocation(gpu_device) -> None:

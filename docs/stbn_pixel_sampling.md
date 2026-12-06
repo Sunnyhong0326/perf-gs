@@ -4,7 +4,7 @@ Ultrafast renders the full image and uses a spatiotemporal blue-noise mask to se
 
 ## Mask download and terms
 
-From the checkout, download the scalar masks once, then start training.
+CLI and benchmark runs fetch the scalar masks automatically into `.stbn/` on first use; you can also pre-populate the cache explicitly before training:
 
 ```sh
 python scripts/data/download_stbn.py

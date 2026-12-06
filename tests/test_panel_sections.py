@@ -220,11 +220,28 @@ def test_start_training_is_the_primary_action_on_a_ready_dataset() -> None:
     panel, view, recorder = build(session, "training")
     ready(session)
     view.sample()
-    assert panel.screen().splitlines()[:3] == ["Preset", "Iterations", "Start Training"]
+    assert panel.screen().splitlines()[:3] == [
+        "Preset", "Iterations", "  PPISP photometric compensation",
+    ]
     button = panel.find("Start Training")
     assert button.shown and button.enabled
     button.click()
     assert recorder.names == ["start_training"]
+
+
+def test_ppisp_is_a_run_setting_without_opening_advanced_settings() -> None:
+    session = _session()
+    panel, view, _ = build(session, "configuration")
+    checkbox = panel.only("checkbox", caption="  PPISP photometric compensation")
+    assert not checkbox.shown
+    ready(session)
+    view.sample()
+    assert checkbox.shown and checkbox.enabled and not checkbox.info["value"]()
+    checkbox.change(True)
+    assert session.setup.get("ppisp")
+    session.training_initializing(3000)
+    view.sample()
+    assert not checkbox.shown
 
 
 def test_ready_scene_can_change_preset_without_opening_advanced_settings() -> None:

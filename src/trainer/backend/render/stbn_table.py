@@ -47,8 +47,14 @@ COUNT_MASK = 0xFF
 
 def default_cache_dir() -> Path:
     """Downloads and built tables live in the checkout (or the working directory)."""
+    cwd_cache = Path.cwd() / ".stbn"
     root = Path(__file__).resolve().parents[4]
-    return (root if (root / "pyproject.toml").is_file() else Path.cwd()) / ".stbn"
+    if (root / "pyproject.toml").is_file():
+        root_cache = root / ".stbn"
+        if (nvidia_volume_path(root_cache).is_file()
+                or not nvidia_volume_path(cwd_cache).is_file()):
+            return root_cache
+    return cwd_cache
 
 
 def nvidia_volume_path(cache_dir: Path | str | None = None) -> Path:
@@ -141,12 +147,22 @@ class StbnSpec:
         if self.source == SOURCE_WHITE:
             tag = f"white_s{self.seed}"
         else:
-            source_path = self.resolved_path()
+            source_path = _require_scalar_path(self)
             stat = source_path.stat()
             tag = f"{self.source}_{source_path.stem}_{stat.st_size}_{int(stat.st_mtime)}"
         return (f"stbn_{self.width}x{self.height}x{self.slices}"
                 f"_t{TILE_WIDTH}x{TILE_HEIGHT}"
                 f"_{self.select_mode}{self.selected_per_slice}_{tag}")
+
+
+def _require_scalar_path(spec: StbnSpec) -> Path:
+    path = spec.resolved_path()
+    if not path.is_file():
+        if spec.source == SOURCE_NVIDIA:
+            raise FileNotFoundError(
+                f"NVIDIA scalar STBN asset not found at {path}. {_FETCH_HINT}.")
+        raise FileNotFoundError(f"--stbn-file {path} does not exist.")
+    return path
 
 
 def block_voxel_index(spec: StbnSpec) -> np.ndarray:
@@ -171,13 +187,7 @@ def _ranks_from_order(order: np.ndarray, index: np.ndarray, spec: StbnSpec) -> n
 
 def load_scalar_volume(spec: StbnSpec) -> np.ndarray:
     """The raw volume behind an ``nvidia`` / ``file`` spec."""
-    path = spec.resolved_path()
-    if not path.is_file():
-        if spec.source == SOURCE_NVIDIA:
-            raise FileNotFoundError(
-                f"NVIDIA scalar STBN asset not found at {path}. {_FETCH_HINT}.")
-        raise FileNotFoundError(f"--stbn-file {path} does not exist.")
-    return np.load(path)
+    return np.load(_require_scalar_path(spec))
 
 
 def rank_volume_from_scalar(volume: np.ndarray, spec: StbnSpec) -> np.ndarray:

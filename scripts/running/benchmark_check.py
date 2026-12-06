@@ -415,6 +415,35 @@ def _row_from_run_dir(run_dir: Path, preset: str, scene: str) -> BenchmarkRow:
     )
 
 
+def _ensure_src_on_path() -> None:
+    src_dir = str((REPO_ROOT / "src").resolve())
+    if src_dir not in sys.path:
+        sys.path.insert(0, src_dir)
+
+
+def _preset_uses_stbn(preset: str) -> bool:
+    _ensure_src_on_path()
+    from trainer.frontend.settings import PRESETS
+
+    return float(PRESETS.get(preset, {}).get("stbn_pixel_fraction", 1.0)) < 1.0
+
+
+def ensure_stbn_assets(dataset_root: Path = REPO_ROOT, code_root: Path | None = None) -> Path:
+    """Ensure NVIDIA's STBN volume exists in ``dataset_root/.stbn`` (downloading if absent)
+    and mirror ``.stbn`` into ``code_root`` when running from a detached git worktree."""
+    _ensure_src_on_path()
+    from trainer.backend.render.stbn_table import nvidia_volume_path
+    from trainer.frontend.stbn_download import ensure_nvidia_volume, is_valid_nvidia_volume
+
+    src_stbn = dataset_root / ".stbn"
+    volume_path = ensure_nvidia_volume(src_stbn)
+    if code_root is not None and code_root.resolve() != dataset_root.resolve():
+        dst_stbn = code_root / ".stbn"
+        if not is_valid_nvidia_volume(nvidia_volume_path(dst_stbn)):
+            shutil.copytree(src_stbn, dst_stbn, dirs_exist_ok=True)
+    return volume_path
+
+
 def run_suite(
     code_root: Path,
     scenes: Sequence[str],
@@ -435,6 +464,7 @@ def run_suite(
     existing_pypath = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = f"{src_dir}{os.pathsep}{existing_pypath}" if existing_pypath else src_dir
 
+    stbn_ready = False
     rows: list[BenchmarkRow] = []
     for preset in presets:
         for scene in scenes:
@@ -445,6 +475,9 @@ def run_suite(
             psnr_file = run_dir / "test_psnr.json"
 
             if not (report_file.is_file() and psnr_file.is_file()) or force:
+                if not stbn_ready and _preset_uses_stbn(preset):
+                    ensure_stbn_assets(dataset_root=dataset_root, code_root=code_root)
+                    stbn_ready = True
                 _wait_for_cooldown(cooldown_c)
                 print(f"[benchmark_check] running {preset}/{scene} ({tag}, {backend})...", flush=True)
                 cmd = [
@@ -501,6 +534,9 @@ def run_git_ref(
             dataset_root=repo_root, backend=backend, seed=seed,
             force=force, cooldown_c=cooldown_c, python_exe=python_exe,
         )
+        wt_cache = worktree / ".stbn" / "cache"
+        if wt_cache.is_dir():
+            shutil.copytree(wt_cache, repo_root / ".stbn" / "cache", dirs_exist_ok=True)
         return rows, f"{ref} @ {tag}"
     finally:
         subprocess.run(

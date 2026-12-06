@@ -200,6 +200,18 @@ def test_display_scale_is_usable_even_when_the_query_fails(monkeypatch):
     assert sc.display_scale() == pytest.approx(20.0 / 13.0)
 
 
+def test_query_dpi_uses_slangpy_display_scale_off_windows(monkeypatch):
+    import slangpy as spy
+
+    monkeypatch.setattr(sc.sys, "platform", "linux")
+    monkeypatch.setattr(spy.platform, "display_scale_factor", lambda: 1.5)
+    assert sc.query_dpi() == pytest.approx(144.0)
+    assert sc.display_scale() == pytest.approx(20.0 / 13.0)
+
+    monkeypatch.setattr(spy.platform, "display_scale_factor", lambda: 0.0)
+    assert sc.query_dpi() is None
+
+
 # --------------------------------------------------------------------------
 # text: wrap / elide (the "messages break down" symptom)
 # --------------------------------------------------------------------------

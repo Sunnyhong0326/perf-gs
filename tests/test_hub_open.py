@@ -228,3 +228,52 @@ def test_startup_opens_an_explicit_scene_once(scene, monkeypatch):
     monkeypatch.setattr(hub, "_hub_choose_scene", lambda tools: None)
     hub.run()
     assert loaded == ([scene] if scene else [])
+
+
+def test_linux_dialog_falls_back_to_zenity_on_unimplemented(tmp_path, monkeypatch):
+    monkeypatch.setattr(hub_module.sys, "platform", "linux")
+    monkeypatch.setattr(hub_module.shutil, "which",
+                        lambda tool: "/usr/bin/zenity" if tool == "zenity" else None)
+
+    def unimplemented(*_args, **_kwargs):
+        raise RuntimeError("Unimplemented")
+
+    monkeypatch.setattr(platform, "choose_folder_dialog", unimplemented)
+    monkeypatch.setattr(platform, "save_file_dialog", unimplemented)
+
+    chosen = tmp_path / "scene"
+    monkeypatch.setattr(hub_module.subprocess, "run",
+                        lambda cmd, **_kw: SimpleNamespace(returncode=0, stdout=f"{chosen}\n", stderr=""))
+    assert hub_module._choose_folder_dialog(platform) == chosen
+    assert hub_module._save_ply_dialog(platform, []) == chosen
+
+    monkeypatch.setattr(hub_module.subprocess, "run",
+                        lambda cmd, **_kw: SimpleNamespace(returncode=1, stdout="", stderr=""))
+    assert hub_module._choose_folder_dialog(platform) is None
+
+    monkeypatch.setattr(hub_module.subprocess, "run",
+                        lambda cmd, **_kw: SimpleNamespace(
+                            returncode=1, stdout="", stderr="Gtk-WARNING **: cannot open display"))
+    with pytest.raises(RuntimeError, match="cannot open display"):
+        hub_module._choose_folder_dialog(platform)
+
+
+def test_reveal_folder_dispatches_per_platform(tmp_path, monkeypatch):
+    launched = []
+    monkeypatch.setattr(hub_module.subprocess, "Popen",
+                        lambda cmd, **kwargs: launched.append((cmd, kwargs)))
+    monkeypatch.setattr(hub_module.shutil, "which",
+                        lambda tool: f"/usr/bin/{tool}" if tool == "xdg-open" else None)
+
+    monkeypatch.setattr(hub_module.sys, "platform", "linux")
+    hub_module._reveal_folder(tmp_path)
+    assert launched[-1][0] == ["/usr/bin/xdg-open", str(tmp_path)]
+
+    monkeypatch.setattr(hub_module.sys, "platform", "darwin")
+    hub_module._reveal_folder(tmp_path)
+    assert launched[-1][0] == ["open", str(tmp_path)]
+
+    monkeypatch.setattr(hub_module.sys, "platform", "linux")
+    monkeypatch.setattr(hub_module.shutil, "which", lambda _tool: None)
+    with pytest.raises(OSError, match="xdg-open"):
+        hub_module._reveal_folder(tmp_path)

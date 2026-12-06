@@ -126,6 +126,7 @@ class IterationContextualVariables:
     sh_degree: int
     densification_variables: DensificationProperties | None = None
     contextual_stbn: StbnVariables | None = None
+    ppisp_view_index: int | None = None
 
 
 @dataclass
