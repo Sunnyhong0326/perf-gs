@@ -33,7 +33,7 @@ import pytest
 from _gpu_testkit import get_slang_session
 from _pipeline_testkit import TestPipeline
 from trainer.backend.render import stbn_table as stbn
-from trainer.config.config import LossConfig, StbnConfig, StbnVariables
+from trainer.config.config import LossConfig, RasterConfig, StbnConfig, StbnVariables
 from trainer.backend.compute.execution import TILE_AREA, TILE_HEIGHT, TILE_WIDTH
 from trainer.data.dataset import simple_camera
 
@@ -90,7 +90,7 @@ def _camera():
 
 def _pipeline(gpu_device, *, compacted: bool, budget: int = BUDGET,
               ssim: float = 0.0, source: str = stbn.SOURCE_NVIDIA,
-              select_mode: str = stbn.SELECT_GLOBAL) -> TestPipeline:
+              select_mode: str = stbn.SELECT_GLOBAL, higs: bool = False) -> TestPipeline:
     """A pipeline whose SHADER DEFINES and StbnConfig agree.
 
     ``compacted`` is the only difference between the two paths under test: it
@@ -106,6 +106,7 @@ def _pipeline(gpu_device, *, compacted: bool, budget: int = BUDGET,
     session = get_slang_session(gpu_device, defines)
     return TestPipeline(
         device=gpu_device, width=W, height=H, max_splats=128,
+        raster_config=RasterConfig(higs=higs),
         loss_config=LossConfig(ssim_weight=ssim, alpha_weight=0.0),
         stbn_config=StbnConfig(
             source=source, pixel_fraction=budget / TILE_AREA,
@@ -128,6 +129,18 @@ def _expected_mask(select_mode: str, budget: int, slice_index: int):
     selected = stbn.selected_volume(spec, budget)[slice_index % spec.slices]
     return np.take(np.take(selected, np.arange(H) % spec.height, axis=0),
                    np.arange(W) % spec.width, axis=1)
+
+
+def test_higs_replay_matches_masked_loss_without_compaction(gpu_device):
+    reference = _pipeline(gpu_device, compacted=False, source=stbn.SOURCE_WHITE, higs=True)
+    compacted = _pipeline(gpu_device, compacted=True, source=stbn.SOURCE_WHITE, higs=True)
+    scene, camera = _deep_scene(), _camera()
+    selected = StbnVariables(slice_index=1, pixels_per_tile=BUDGET)
+    _compare(
+        _gradients(reference, scene, camera, selected),
+        _gradients(compacted, scene, camera, selected),
+        label_a="masked loss", label_b="masked loss and replay",
+    )
 
 
 def _gradients(pipeline: TestPipeline, scene, camera,

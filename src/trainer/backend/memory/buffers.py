@@ -145,9 +145,12 @@ class HiGSResources:
     batches: spy.NDBuffer
     partials: spy.NDBuffer
     active_masks: spy.NDBuffer
+    saved_masks: spy.NDBuffer
     dispatch_args: spy.NDBuffer
     frame_status: spy.NDBuffer  # Requested pair and batch counts, before capacity clamps.
     capacity: int
+    num_bins: int
+    training: bool
 
 
 @dataclass
@@ -457,6 +460,26 @@ def _tile_grid(width: int, height: int) -> tuple[int, int]:
     return ceil_div(width, TILE_WIDTH), ceil_div(height, TILE_HEIGHT)
 
 
+def _allocate_higs(allocator, width, height, max_sort_pairs, *, training):
+    num_bins = ceil_div(width, HIGS_MACRO_WIDTH) * ceil_div(height, HIGS_MACRO_HEIGHT)
+    max_batches = ceil_div(max_sort_pairs, HIGS_BATCH_SIZE) + num_bins
+    macro_pixels = HIGS_MACRO_WIDTH * HIGS_MACRO_HEIGHT
+    mask_words = ceil_div(HIGS_BATCH_SIZE, 32) * (macro_pixels // TILE_AREA)
+    hierarchy = HiGSResources(
+        batches=allocator.typed_buffer("higs.batches", "uint2", max_batches),
+        partials=allocator.typed_buffer("higs.partials", "float4", max_batches * macro_pixels),
+        active_masks=allocator.uint_buffer("higs.active_masks", max_batches),
+        saved_masks=allocator.uint_buffer("higs.saved_masks", max_batches * mask_words if training else 1),
+        dispatch_args=allocator.indirect_buffer("higs.dispatch_args"),
+        frame_status=allocator.uint_buffer("higs.frame_status", 2),
+        capacity=max_batches,
+        num_bins=num_bins,
+        training=training,
+    )
+    hierarchy.frame_status.copy_from_numpy(np.zeros(2, dtype=np.uint32))
+    return hierarchy
+
+
 def allocate(
     device: spy.Device,
     shared_data_module: spy.Module,
@@ -468,6 +491,7 @@ def allocate(
     structure_aware: bool = False,
     _allocator=None,
     *,
+    higs: bool = False,
     ppisp_view_count: int = 0,
 ) -> GaussianBuffers:
     """Allocate everything forward, backward, Adam and densification use."""
@@ -477,6 +501,8 @@ def allocate(
     num_tiles_x, num_tiles_y = _tile_grid(width, height)
     num_tiles = num_tiles_x * num_tiles_y
     max_buckets = max_raster_buckets(max_sort_pairs, num_tiles)
+    hierarchy = _allocate_higs(allocator, width, height, max_sort_pairs, training=True) if higs else None
+    num_bins = hierarchy.num_bins if hierarchy is not None else num_tiles
 
     primitive_values = allocator.typed_buffer("primitive.values", types.gaussian, max_splats)
     active_count = allocator.uint_buffer("primitive.active_count", 1)
@@ -485,14 +511,14 @@ def allocate(
     tile_count = allocator.uint_buffer("tile_count_per_gaussian", max_splats)
     depth_order = _allocate_depth_order(allocator, max_splats)
     sort = _allocate_sort(allocator, max_sort_pairs)
-    tile_start = allocator.uint_buffer("tile_start", num_tiles)
-    tile_end = allocator.uint_buffer("tile_end", num_tiles)
-    bucket_count = allocator.uint_buffer("bucket_count", num_tiles)
-    bucket_offsets = allocator.uint_buffer("bucket_offsets", num_tiles)
+    tile_start = allocator.uint_buffer("tile_start", num_bins)
+    tile_end = allocator.uint_buffer("tile_end", num_bins)
+    bucket_count = allocator.uint_buffer("bucket_count", num_bins)
+    bucket_offsets = allocator.uint_buffer("bucket_offsets", num_bins)
     bucket_offset_total = allocator.uint_buffer("bucket_offset_total", 1)
-    raster_checkpoints = allocator.typed_buffer(
+    raster_checkpoints = None if higs else allocator.typed_buffer(
         "raster_checkpoints", "uint2", max_buckets * TILE_AREA)
-    backward = BackwardResources(
+    backward = None if higs else BackwardResources(
         live_bucket_count=allocator.uint_buffer("live_bucket_count", num_tiles),
         live_bucket_offsets=allocator.uint_buffer("live_bucket_offsets", num_tiles),
         live_bucket_total=allocator.uint_buffer("live_bucket_total", 1),
@@ -537,7 +563,7 @@ def allocate(
     scratch_arena = _make_scratch_arena(allocator, types, max_splats, sh_rest_floats)
     actions = allocator.uint_buffer("densification.actions", max_splats)
     valid_mask = allocator.uint_buffer("densification.valid_mask", max_splats)
-    scan = _allocate_scan(allocator, max_splats, with_work=True)
+    scan = _allocate_scan(allocator, max(max_splats, num_bins), with_work=True)
     densification = DensificationResources(
         grad_mean_2d_mag=grad_mean_2d_mag,
         visibility_count=visibility_count,
@@ -606,6 +632,7 @@ def allocate(
         cluster_aabb_min=allocator.typed_buffer("cluster_aabb_min", "float4", max_clusters),
         cluster_aabb_max=allocator.typed_buffer("cluster_aabb_max", "float4", max_clusters),
         cluster_visible=_all_clusters_visible(allocator, max_splats),
+        higs=hierarchy,
     )
 
     active_count.copy_from_numpy(np.zeros(1, dtype=np.uint32))
@@ -640,21 +667,8 @@ def allocate_viewer(
     num_tiles_x, num_tiles_y = _tile_grid(width, height)
     num_tiles = num_tiles_x * num_tiles_y
     max_buckets = max_raster_buckets(max_sort_pairs, num_tiles)
-    num_bins = num_tiles
-    hierarchy = None
-    if higs:
-        num_bins = ceil_div(width, HIGS_MACRO_WIDTH) * ceil_div(height, HIGS_MACRO_HEIGHT)
-        max_batches = ceil_div(max_sort_pairs, HIGS_BATCH_SIZE) + num_bins
-        hierarchy = HiGSResources(
-            batches=allocator.typed_buffer("higs.batches", "uint2", max_batches),
-            partials=allocator.typed_buffer(
-                "higs.partials", "float4", max_batches * HIGS_MACRO_WIDTH * HIGS_MACRO_HEIGHT),
-            active_masks=allocator.uint_buffer("higs.active_masks", max_batches),
-            dispatch_args=allocator.indirect_buffer("higs.dispatch_args"),
-            frame_status=allocator.uint_buffer("higs.frame_status", 2),
-            capacity=max_batches,
-        )
-        hierarchy.frame_status.copy_from_numpy(np.zeros(2, dtype=np.uint32))
+    hierarchy = _allocate_higs(allocator, width, height, max_sort_pairs, training=False) if higs else None
+    num_bins = hierarchy.num_bins if hierarchy is not None else num_tiles
 
     primitive_values = allocator.typed_buffer("primitive.values", types.gaussian, max_splats)
     active_count = allocator.uint_buffer("primitive.active_count", 1)

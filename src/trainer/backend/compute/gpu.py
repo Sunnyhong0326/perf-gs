@@ -153,7 +153,8 @@ class CommandRecorder:
 
     def dispatch(self, kernel, marker: str, **kwargs) -> None:
         if self.batch is not None:
-            self.batch.dispatch(kernel, marker, **kwargs)
+            with self._kernel_timing(kernel):
+                self.batch.dispatch(kernel, marker, **kwargs)
             return
         transient = self.runtime.command_batch(marker)
         transient.dispatch(kernel, marker, **kwargs)
@@ -162,11 +163,28 @@ class CommandRecorder:
     def dispatch_indirect(self, kernel, marker: str, args_buf: spy.NDBuffer,
                           offset: int = 0, **kwargs) -> None:
         if self.batch is not None:
-            self.batch.dispatch_indirect(kernel, marker, args_buf, offset, **kwargs)
+            with self._kernel_timing(kernel):
+                self.batch.dispatch_indirect(kernel, marker, args_buf, offset, **kwargs)
             return
         transient = self.runtime.command_batch(marker)
         transient.dispatch_indirect(kernel, marker, args_buf, offset, **kwargs)
         self.last_submit_id = self.runtime.submit(transient).submit_id
+
+    def _kernel_timing(self, kernel):
+        timer = self.timer
+        if timer is None or not timer.kernel_timing:
+            return contextlib.nullcontext()
+        entry = kernel.program.layout.entry_points[0].name
+        return self._timestamp(f"kernel:{entry}")
+
+    @contextlib.contextmanager
+    def _timestamp(self, label: str):
+        timer = self.timer
+        interval = timer.open(label, self.batch.encoder)
+        try:
+            yield
+        finally:
+            timer.close(interval, self.batch.encoder)
 
     @contextlib.contextmanager
     def marker_group(self, label: str):

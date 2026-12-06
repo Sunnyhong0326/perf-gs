@@ -73,6 +73,10 @@ class RunConfig:
         base_lrs, scale_rotation_lr_decay = _apply_recipe(
             base_lrs, LearningRateRecipe(args.lr_recipe))
         schedule = _schedule(args, mode)
+        higs = args.renderer == "higs"
+        if higs and args.final_splat_fraction < 1 and mode != DensificationMode.NONE:
+            print("[renderer] Using tiled rendering for image-removal pruning.")
+            higs = False
         return cls(
             densify_mode=mode,
             schedule=schedule,
@@ -82,6 +86,7 @@ class RunConfig:
                 mip_enabled=args.mip_splatting,
                 kernel_size=(args.mip_kernel_size if args.mip_splatting
                              else RasterConfig.kernel_size),
+                higs=higs,
             ),
             loss=loss,
             regularization=RegularizationConfig(opacity_weight=args.opacity_reg,

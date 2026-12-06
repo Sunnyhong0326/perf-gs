@@ -18,6 +18,7 @@ class StepTiming:
     """``markers_ms``: each label's summed duration (ms) over the step, in first-seen order."""
 
     markers_ms: dict[str, float] = field(default_factory=dict)
+    kernels_ms: dict[str, float] = field(default_factory=dict)
 
     def get(self, label: str, default: float = 0.0) -> float:
         return self.markers_ms.get(label, default)
@@ -30,10 +31,15 @@ class StepTimer:
     recording, then :meth:`read` once the submit has completed.
     """
 
-    def __init__(self, device: spy.Device, pool_size: int = DEFAULT_POOL_SIZE) -> None:
+    def __init__(self, device: spy.Device, pool_size: int | None = None, *,
+                 kernel_timing: bool = False) -> None:
+        if pool_size is None:
+            pool_size = 512 if kernel_timing else DEFAULT_POOL_SIZE
+        self.kernel_timing = kernel_timing
         self._pool = device.create_query_pool(spy.QueryType.timestamp, pool_size)
         self._pool_size = pool_size
         self._next_index = 0
+        self._truncated = False
         # (label, start_index, end_index) for each entered marker scope.
         self._intervals: list[tuple[str, int, int]] = []
 
@@ -46,6 +52,7 @@ class StepTimer:
         self._pool.reset()
         self._next_index = 0
         self._intervals = []
+        self._truncated = False
 
     def _claim(self) -> int:
         idx = self._next_index
@@ -55,6 +62,7 @@ class StepTimer:
     def open(self, label: str, encoder: spy.CommandEncoder) -> int:
         """Record a start timestamp; returns the interval id, or -1 (no-op) if the pool is full."""
         if self._next_index + 1 >= self._pool_size:
+            self._truncated = True
             return -1
         start = self._claim()
         end = self._claim()
@@ -73,12 +81,19 @@ class StepTimer:
 
         Timestamp results are already seconds (the RHI applies the timestamp period).
         """
+        if self.kernel_timing and self._truncated:
+            raise RuntimeError("Kernel timing exhausted its GPU timestamp query pool")
         n = self._next_index
         if n == 0:
             return StepTiming()
         ts = self._pool.get_timestamp_results(0, n)
         markers: dict[str, float] = {}
+        kernels: dict[str, float] = {}
         for label, start, end in self._intervals:
             dur = max(0.0, (ts[end] - ts[start]) * 1e3)
-            markers[label] = markers.get(label, 0.0) + dur
-        return StepTiming(markers_ms=markers)
+            if label.startswith("kernel:"):
+                entry = label.removeprefix("kernel:")
+                kernels[entry] = kernels.get(entry, 0.0) + dur
+            else:
+                markers[label] = markers.get(label, 0.0) + dur
+        return StepTiming(markers_ms=markers, kernels_ms=kernels)

@@ -39,10 +39,11 @@ def _render(pipeline, timer, camera):
             pipeline.rasterize(camera)
     pipeline.runtime.wait_for_idle()
     wall_ms = (perf_counter() - start) * 1000
-    timings = timer.read().markers_ms
+    timing = timer.read()
     if pipeline.buffers.sort.stats.to_numpy().view(np.uint32)[1]:
         raise RuntimeError(f"Sort overflow at {camera.image_size}")
-    return {"wall_ms": wall_ms, **timings}
+    return {"wall_ms": wall_ms, **timing.markers_ms,
+            **({"kernels_ms": timing.kernels_ms} if timer.kernel_timing else {})}
 
 
 def _counts(pipeline):
@@ -67,6 +68,8 @@ def main():
     parser.add_argument("--views", type=int, nargs="+", default=[0])
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--frames", type=int, default=100)
+    parser.add_argument("--kernel-timing", action="store_true",
+                        help="Record GPU timestamps for each compute dispatch")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if min(args.width, args.height, args.frames) <= 0 or args.warmup < 0:
@@ -94,7 +97,7 @@ def main():
             ),
         )
         pipelines[name].set_active_sh_degree(snapshot.get("active_sh_degree", degree))
-        timers[name] = StepTimer(device)
+        timers[name] = StepTimer(device, kernel_timing=args.kernel_timing)
         pipelines[name].commands.timer = timers[name]
         device.wait_for_idle()
         setup_ms[name] = (perf_counter() - start) * 1000

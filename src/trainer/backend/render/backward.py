@@ -39,6 +39,7 @@ class RasterBackward(ComputePass):
         "sh_backward": ("rasterize/tile_binned/sh_backward.slang", "shBackward"),
     }
     PER_PIXEL_KERNELS = {"backward": ("rasterize/tile_binned/backward.slang", "backwardRasterize")}
+    HIGS_KERNELS = {"higs_backward": ("rasterize/higs/forward.slang", "higsBackward")}
     PER_SPLAT_KERNELS = {"backward_persplat": (_PER_SPLAT, "backwardRasterizePerSplat")}
     PER_BUCKET_KERNELS = {
         "tile_max_processed": (_LIVE_BUCKETS, "tileMaxProcessed"),
@@ -49,19 +50,22 @@ class RasterBackward(ComputePass):
 
     def __init__(self, commands: CommandRecorder, kernels: KernelLibrary, *,
                  rasterizer: Rasterizer, primitive: PrimitiveStorage,
-                 raster: RasterResources, backward: BackwardResources,
+                 raster: RasterResources, backward: BackwardResources | None,
                  gradients: GradientResources, image_gradient: spy.Texture,
                  tracking: DensificationResources,
                  sh: SphericalHarmonicsResources | None, scan: PrefixScan,
                  capacity: int, max_sort_pairs: int, per_splat: bool = True,
                  per_bucket: bool = True, stbn_compacted: bool = False) -> None:
+        if raster.higs is not None:
+            per_splat, per_bucket = True, False
         assert per_splat or not per_bucket, \
             "use_flat_bucket_backward=True requires use_persplat_backward=True"
         if rasterizer.config.mip_enabled and not per_splat:
             raise RuntimeError(
                 "mip_enabled requires the per-splat backward: the per-pixel "
                 "backward does not propagate opacity-compensation gradients.")
-        variant = (self.PER_BUCKET_KERNELS if per_bucket
+        variant = (self.HIGS_KERNELS if raster.higs is not None
+                   else self.PER_BUCKET_KERNELS if per_bucket
                    else self.PER_SPLAT_KERNELS if per_splat else self.PER_PIXEL_KERNELS)
         super().__init__(commands, kernels, extra_kernels=(variant,))
         self._rasterizer = rasterizer
@@ -100,7 +104,10 @@ class RasterBackward(ComputePass):
         hardness = contextual.hardness_value
         with self._marker_group("rasterize_backward"):
             if self.per_splat:
-                self._record_blend(stbn_kwargs, backward_stbn, tracking, hardness)
+                if self._raster.higs is not None:
+                    self._record_higs(backward_stbn, tracking, hardness)
+                else:
+                    self._record_blend(stbn_kwargs, backward_stbn, tracking, hardness)
                 with self._marker_group("projection_backward"):
                     self._record_projection()
             else:
@@ -177,6 +184,29 @@ class RasterBackward(ComputePass):
                 pixel_phase=self._pixel_phase,
                 **backward_stbn,
                 extinction_hardness=hardness)
+        self._pixel_phase += 1
+
+    def _record_higs(self, stbn_kwargs: dict, tracking: dict, hardness: float) -> None:
+        r, grads = self._raster, self._gradients
+        higs = r.higs
+        assert higs is not None
+        self._dispatch_indirect(
+            self._k.higs_backward, "higs_backward", higs.dispatch_args,
+            batch_total=r.bucket_offset_total.storage, batches=higs.batches.storage,
+            tile_end=r.tile_end.storage, sorted_gaussian_ids=self._rasterizer.sorted_values.storage,
+            blend_data=r.blend_data.storage, camera=self._rasterizer.camera_buffer,
+            partials=higs.partials.storage, active_masks=higs.active_masks.storage,
+            saved_masks=higs.saved_masks.storage, frame_status=higs.frame_status.storage,
+            max_batches=higs.capacity, max_sort_pairs=self._max_sort_pairs,
+            output_image=r.output_image, dL_dC_texture=self._image_gradient,
+            **grads.seed_kwargs(), **tracking, **stbn_kwargs,
+            grad_opacity=grads.params["opacity"].storage,
+            grad_color_r=grads.params["color_r"].storage,
+            grad_color_g=grads.params["color_g"].storage,
+            grad_color_b=grads.params["color_b"].storage,
+            grad_2d_x_iter=grads.screen_x.storage, grad_2d_y_iter=grads.screen_y.storage,
+            pixel_phase=self._pixel_phase, extinction_hardness=hardness,
+        )
         self._pixel_phase += 1
 
     def _record_projection(self) -> None:

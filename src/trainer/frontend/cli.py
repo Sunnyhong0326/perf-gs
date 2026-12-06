@@ -34,6 +34,8 @@ class _TrainerParser(argparse.ArgumentParser):
             vars(namespace).setdefault(key, value)
         vars(namespace).setdefault("evaluation", None)  # Preserve an explicit --no-evaluation.
         result = super().parse_args(args, namespace)
+        if result.kernel_timing and result.stage_timing_every <= 0:
+            self.error("--kernel-timing requires --stage-timing-every N with N > 0")
         if result.evaluation is None:
             # A requested report or checkpoint enables only the requested measurements.
             requested = result.run_report or result.final_test_psnr or result.compute_final_metrics
@@ -135,6 +137,8 @@ def build_parser() -> argparse.ArgumentParser:
     _shared(parser, "max_splats")
     _shared(parser, "final_splat_fraction")
     parser.add_argument("--max-sort-pairs", type=int, help="Training renderer's splat–tile pair capacity; defaults to a budget derived from --max-splats.")
+    parser.add_argument("--renderer", choices=("tiled", "higs"), default="tiled",
+                        help="Experimental HiGS training with --final-splat-fraction 1.")
     parser.add_argument("--z-near-cull", type=float, default=RasterConfig.z_near_cull,
                     help="view-space depth floor for bin cull; raise for scenes "
                          "where points can land near a camera pose (e.g. 0.2)")
@@ -471,4 +475,6 @@ def build_parser() -> argparse.ArgumentParser:
                          "cost is reported as sample_overhead_s so it can be "
                          "checked rather than assumed. 25 samples ~120 "
                          "iterations of a 3k run.")
+    parser.add_argument("--kernel-timing", action="store_true",
+                        help="Add per-dispatch GPU timestamps to sampled training steps.")
     return parser
