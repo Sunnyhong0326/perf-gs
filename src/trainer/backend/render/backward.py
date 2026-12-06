@@ -198,7 +198,7 @@ class RasterBackward(ComputePass):
             partials=higs.partials.storage, active_masks=higs.active_masks.storage,
             saved_masks=higs.saved_masks.storage, frame_status=higs.frame_status.storage,
             max_batches=higs.capacity, max_sort_pairs=self._max_sort_pairs,
-            output_image=r.output_image, dL_dC_texture=self._image_gradient,
+            pixel_boundaries=higs.pixel_boundaries.storage, dL_dC_texture=self._image_gradient,
             **grads.seed_kwargs(), **tracking, **stbn_kwargs,
             grad_opacity=grads.params["opacity"].storage,
             grad_color_r=grads.params["color_r"].storage,

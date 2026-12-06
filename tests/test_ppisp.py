@@ -163,6 +163,7 @@ def test_ppisp_improves_canonical_heldout_and_exports_standard_ply(
         assert pipeline.raster_config.higs == (renderer == "higs")
         score = json.loads((app.paths.root / "test_psnr.json").read_text())["psnr_srgb"]
         report = json.loads((app.paths.root / "run_report.json").read_text())
+        assert report["config"]["renderer"] == renderer
         sweep = json.loads((app.paths.root / "eval_curve.jsonl").read_text())
         assert score == report["quality"]["psnr_srgb"] == sweep["psnr_srgb"]
         scores.append(score)

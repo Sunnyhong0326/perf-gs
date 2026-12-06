@@ -405,7 +405,7 @@ class TrainingPipeline:
         if hierarchy is None:
             raise ValueError("HiGS counts require the HiGS renderer")
         with self.gpu_lock:
-            pairs, batches = map(int, hierarchy.frame_status.to_numpy().view(np.uint32))
+            pairs, batches = map(int, hierarchy.frame_status.storage.to_numpy().view(np.uint32))
         if pairs > self.max_sort_pairs or batches > hierarchy.capacity:
             raise RuntimeError(
                 f"HiGS capacity exceeded: {pairs:,}/{self.max_sort_pairs:,} macro pairs, "

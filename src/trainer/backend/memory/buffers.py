@@ -146,6 +146,7 @@ class HiGSResources:
     partials: spy.NDBuffer
     active_masks: spy.NDBuffer
     saved_masks: spy.NDBuffer
+    pixel_boundaries: spy.NDBuffer  # Exclusive reached batch and FP32 final transmittance bits.
     dispatch_args: spy.NDBuffer
     frame_status: spy.NDBuffer  # Requested pair and batch counts, before capacity clamps.
     capacity: int
@@ -470,6 +471,7 @@ def _allocate_higs(allocator, width, height, max_sort_pairs, *, training):
         partials=allocator.typed_buffer("higs.partials", "float4", max_batches * macro_pixels),
         active_masks=allocator.uint_buffer("higs.active_masks", max_batches),
         saved_masks=allocator.uint_buffer("higs.saved_masks", max_batches * mask_words if training else 1),
+        pixel_boundaries=allocator.typed_buffer("higs.pixel_boundaries", "uint2", width * height if training else 1),
         dispatch_args=allocator.indirect_buffer("higs.dispatch_args"),
         frame_status=allocator.uint_buffer("higs.frame_status", 2),
         capacity=max_batches,

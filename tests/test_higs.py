@@ -142,7 +142,7 @@ def test_higs_training_overflow_leaves_optimizer_and_splats_unchanged(gpu_device
     assert pipeline.iteration == 0
 
 
-@pytest.mark.parametrize("channel", ["red", "alpha"])
+@pytest.mark.parametrize("channel", ["red", "alpha", "background"])
 def test_higs_backward_reaches_the_second_batch(gpu_device, channel):
     count = HIGS_BATCH_SIZE + 1
     pipeline = TestPipeline(
@@ -159,8 +159,14 @@ def test_higs_backward_reaches_the_second_batch(gpu_device, channel):
     )
     pipeline.render(simple_camera(1, 1, eye=(0, 0, 0), target=(0, 0, 1)))
     assert pipeline.read_higs_counts() == (count, 2)
+    partials = pipeline.buffers.raster.higs.partials
+    assert partials.storage.size == 16 * partials.shape[0]
     seed = np.zeros((1, 1, 4), dtype=np.float32)
-    seed[0, 0, 0 if channel == "red" else 3] = 8
+    if channel == "background":
+        # The loss uses red + (1 - alpha) * 0.25, with upstream derivative 8.
+        seed[0, 0] = [8, 0, 0, -2]
+    else:
+        seed[0, 0, 0 if channel == "red" else 3] = 8
     pipeline.buffers.loss.image_gradient.copy_from_numpy(seed)
     pipeline.run_backward()
     gradients = pipeline.read_gradients()
@@ -169,7 +175,37 @@ def test_higs_backward_reaches_the_second_batch(gpu_device, channel):
         expected = 8 * np.sqrt(1 / (4 * np.pi)) * alpha * (1 - alpha) ** np.arange(count)
     else:
         grads = gradients["opacity"]
-        expected = 8 * alpha * (1 - alpha) ** count
+        opacity_seed = 2 if channel == "background" else 8
+        expected = opacity_seed * alpha * (1 - alpha) ** count
     scale = fixed_point_format(pipeline.slang_session).scale
     assert grads[-1] > 0
     np.testing.assert_allclose(grads, expected, rtol=1e-5, atol=1.1 / scale)
+
+
+def test_higs_backward_skips_batches_behind_opaque_pixels(gpu_device):
+    count = HIGS_BATCH_SIZE + 1
+    pipeline = TestPipeline(
+        gpu_device, 1, 1, max_splats=count, max_sort_pairs=count,
+        raster_config=RasterConfig(higs=True),
+    )
+    pipeline.load_snapshot(
+        means=np.repeat([[0, 0, 3]], count, axis=0).astype(np.float32),
+        log_scales=np.full((count, 3), -2.0, dtype=np.float32),
+        rot_quats=np.repeat([[1, 0, 0, 0]], count, axis=0).astype(np.float32),
+        opacities=np.full(count, 0.5, dtype=np.float32),
+        color_logits=np.zeros((count, 3), dtype=np.float32),
+    )
+    pipeline.render(simple_camera(1, 1, eye=(0, 0, 0), target=(0, 0, 1)))
+    assert pipeline.read_higs_counts() == (count, 2)
+    raster = pipeline.buffers.raster
+    assert raster.gaussian_count_per_pixel.to_numpy().item() == 1
+    reached_end, final_t_bits = raster.higs.pixel_boundaries.to_numpy().reshape(-1, 2)[0]
+    assert reached_end == 1
+    assert final_t_bits.view(np.float32) == pytest.approx(0.5 ** 32, rel=1e-5, abs=0)
+    assert pipeline.read_output_image()[0, 0, 3] == 1
+    pipeline.buffers.loss.image_gradient.copy_from_numpy(
+        np.array([[[8, 0, 0, 0]]], dtype=np.float32))
+    pipeline.run_backward()
+    red = pipeline.read_gradients()["color_r"]
+    assert red[0] > 0
+    np.testing.assert_array_equal(red[32:], 0)

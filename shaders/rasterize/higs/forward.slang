@@ -245,8 +245,10 @@ void higsRasterize(
         float2 center = float2(pixel) + 0.5;
         float3 rgb = float3(0.0);
         float transmittance = 1.0;
+        // Backward checks the same cutoff at the start of each mask word.
         for (uint w = 0u; w < words; ++w)
         {
+            if (training != 0u && transmittance < BLEND_T_EARLY_BREAK) break;
             uint remaining = gs_tile_words[tile * HIGS_TILE_WORDS + w];
             while (remaining != 0u)
             {
@@ -277,6 +279,8 @@ void higsComposite(
     RWStructuredBuffer<float4> partials,
     StructuredBuffer<uint> active_masks,
     StructuredBuffer<uint> frame_status,
+    RWStructuredBuffer<uint2> pixel_boundaries,
+    RWTexture2D<uint> replay_batches,
     RWTexture2D<float4> output_image,
     uniform uint max_batches,
     uniform uint max_sort_pairs,
@@ -300,6 +304,8 @@ void higsComposite(
     uint tile_bit = 1u << fine_tile;
     uint start = batch_offsets[macro_id];
     uint end = start + higsBatchCount(tile_start[macro_id], tile_end[macro_id]);
+    uint reached_end = start;
+    uint reached_count = 0u;
     float3 rgb = float3(0.0);
     float transmittance = 1.0;
     for (uint batch = start; batch < end; ++batch)
@@ -309,14 +315,19 @@ void higsComposite(
         float4 partial = partials[index];
         rgb += transmittance * partial.rgb;
         if (training != 0u)
+        {
             partials[index] = float4(partial.rgb, transmittance);
+            reached_end = batch + 1u;
+            ++reached_count;
+        }
         transmittance *= partial.a;
+        if (training != 0u && transmittance < BLEND_T_EARLY_BREAK) break;
     }
     if (training != 0u)
     {
         // Store the suffix in frame space, with each batch already weighted by its prefix.
         float3 suffix = float3(0.0);
-        for (uint batch = end; batch > start;)
+        for (uint batch = reached_end; batch > start;)
         {
             --batch;
             if ((active_masks[batch] & tile_bit) == 0u) continue;
@@ -325,6 +336,8 @@ void higsComposite(
             suffix += partial.a * partial.rgb;
             partials[index] = float4(suffix, partial.a);
         }
+        pixel_boundaries[pixel.y * frame.x + pixel.x] = uint2(reached_end, asuint(transmittance));
+        replay_batches[pixel] = reached_count;
     }
     output_image[pixel] = float4(rgb * camera[0].lensGain(pixel), 1.0 - transmittance);
 }
@@ -344,7 +357,7 @@ void higsBackward(
     StructuredBuffer<uint> active_masks,
     StructuredBuffer<uint> saved_masks,
     StructuredBuffer<uint> frame_status,
-    RWTexture2D<float4> output_image,
+    StructuredBuffer<uint2> pixel_boundaries,
     RWTexture2D<float4> dL_dC_texture,
     RWStructuredBuffer<fixed_t> grad_mean2d_x,
     RWStructuredBuffer<fixed_t> grad_mean2d_y,
@@ -432,12 +445,17 @@ void higsBackward(
             local_t[p] = 1.0;
             if (visited[p])
             {
-                dL[p] = dL_dC_texture[pixel];
-                dL[p].rgb *= camera[0].lensGain(pixel);
-                final_t[p] = 1.0 - output_image[pixel].a;
-                float4 boundary = partials[partialIndex(batch, local)];
-                prefix_t[p] = boundary.a;
-                residual[p] = dot(dL[p].rgb, boundary.rgb);
+                uint2 pixel_boundary = pixel_boundaries[pixel.y * frame.x + pixel.x];
+                visited[p] = batch < pixel_boundary.x;
+                if (visited[p])
+                {
+                    dL[p] = dL_dC_texture[pixel];
+                    dL[p].rgb *= camera[0].lensGain(pixel);
+                    final_t[p] = asfloat(pixel_boundary.y);
+                    float4 boundary = partials[partialIndex(batch, local)];
+                    prefix_t[p] = boundary.a;
+                    residual[p] = dot(dL[p].rgb, boundary.rgb);
+                }
             }
         }
         bool has_pixel = visited[0] || visited[1];
@@ -445,6 +463,10 @@ void higsBackward(
 
         for (uint w = 0u; w < words; ++w)
         {
+            visited[0] = visited[0] && local_t[0] >= BLEND_T_EARLY_BREAK;
+            visited[1] = visited[1] && local_t[1] >= BLEND_T_EARLY_BREAK;
+            bool has_unsaturated_pixel = visited[0] || visited[1];
+            if (wave_reduction ? !WaveActiveAnyTrue(has_unsaturated_pixel) : !has_unsaturated_pixel) break;
             uint remaining = gs_tile_words[tile * HIGS_TILE_WORDS + w];
             while (remaining != 0u)
             {

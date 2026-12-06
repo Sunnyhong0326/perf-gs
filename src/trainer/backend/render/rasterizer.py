@@ -311,5 +311,7 @@ class Rasterizer(ComputePass):
                 camera=self.camera_buffer, tile_start=r.tile_start.storage, tile_end=r.tile_end.storage,
                 batch_offsets=r.bucket_offsets.storage, partials=hierarchy.partials.storage,
                 active_masks=hierarchy.active_masks.storage, frame_status=hierarchy.frame_status.storage,
+                pixel_boundaries=hierarchy.pixel_boundaries.storage,
+                replay_batches=r.gaussian_count_per_pixel,
                 training=int(hierarchy.training),
                 output_image=r.output_image, max_batches=hierarchy.capacity, max_sort_pairs=pair_capacity)
