@@ -16,19 +16,22 @@ Here we only assert presence/absence and that ``clear_tracking`` works.
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from _pipeline_testkit import TestPipeline
-from trainer.config.config import DensificationProperties, IterationContextualVariables
+from trainer.config.config import DensificationProperties, IterationContextualVariables, RasterConfig
 from trainer.data.dataset import simple_camera
 
 
-def _setup(gpu_device, w: int, h: int, max_splats: int) -> TestPipeline:
-    return TestPipeline(device=gpu_device, width=w, height=h, max_splats=max_splats)
+def _setup(gpu_device, w: int, h: int, max_splats: int, *, higs: bool = False) -> TestPipeline:
+    return TestPipeline(device=gpu_device, width=w, height=h, max_splats=max_splats,
+                        raster_config=RasterConfig(higs=higs))
 
 
-def test_tracking_populates_and_clears(gpu_device) -> None:
+@pytest.mark.parametrize("higs", [False, True])
+def test_tracking_populates_and_clears(gpu_device, higs) -> None:
     W = H = 32
-    pipeline = _setup(gpu_device, W, H, max_splats=16)
+    pipeline = _setup(gpu_device, W, H, max_splats=16, higs=higs)
 
     # Three gaussians:
     #  0 — at origin, in frustum, will contribute
@@ -139,11 +142,12 @@ def test_tracking_accumulates_across_iters(gpu_device) -> None:
     assert vis2 == 2, f"expected vis2==2 (accumulated), got {vis2}"
 
 
-def test_untracked_step_leaves_the_screen_gradient_alone(gpu_device) -> None:
+@pytest.mark.parametrize("higs", [False, True])
+def test_untracked_step_leaves_the_screen_gradient_alone(gpu_device, higs) -> None:
     """Past the densify window the backward skips the screen gradient: the
     window accumulators keep their values and the per-step buffers stay zero."""
     W = H = 32
-    pipeline = _setup(gpu_device, W, H, max_splats=4)
+    pipeline = _setup(gpu_device, W, H, max_splats=4, higs=higs)
     pipeline.set_primitive_from_numpy(
         means=np.array([[0.0, 0.0, 2.0]], dtype=np.float32),
         log_scales=np.log(np.array([[0.2, 0.2, 0.2]], dtype=np.float32)),
