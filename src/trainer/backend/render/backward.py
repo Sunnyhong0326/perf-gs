@@ -206,6 +206,7 @@ class RasterBackward(ComputePass):
             grad_color_b=grads.params["color_b"].storage,
             grad_2d_x_iter=grads.screen_x.storage, grad_2d_y_iter=grads.screen_y.storage,
             pixel_phase=self._pixel_phase, extinction_hardness=hardness,
+            dynamic_tiles=int(self._rasterizer.config.higs_replay_queue),
         )
         self._pixel_phase += 1
 

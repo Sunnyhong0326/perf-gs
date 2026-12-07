@@ -22,6 +22,9 @@ class RasterConfig:
     mip_enabled: bool = False
     kernel_size: float = 0.3
     higs: bool = False
+    higs_partition: bool = False
+    higs_replay_queue: bool = False
+    higs_buffered_readback: bool = False
 
 
 @dataclass(frozen=True)

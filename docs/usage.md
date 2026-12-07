@@ -117,6 +117,12 @@ The HiGS trainer checks forward capacity before each optimizer step.
 It uses FP32 partials and records the last reached batch and final transmittance for backward.
 The run report includes the mean and p99 of reached batches per pixel.
 
+Optional flags let you measure HiGS scheduling changes independently.
+`--higs-partition` enables GPU partitioning and segmented sorting for frames with
+up to 8,192 macro-tiles. `--higs-replay-queue` lets backward waves claim active
+fine tiles dynamically on wave32 and wave64. `--higs-buffered-readback` includes
+the capacity status copy in the forward submission. These flags apply to `--renderer higs`.
+
 The viewer restores the lens response recorded in the PLY. External renderers need the same camera intrinsics and radial gain to match playback. [PLY metadata and rendering formula](mipnerf360_3k.md#camera-response-and-ply-playback)
 
 ## Testing and diagnostics

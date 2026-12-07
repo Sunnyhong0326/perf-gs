@@ -19,6 +19,9 @@ static const uint RASTER_BUCKET_SIZE = 32;
 static const uint HIGS_MACRO_WIDTH = 64;
 static const uint HIGS_MACRO_HEIGHT = 32;
 static const uint HIGS_BATCH_SIZE = 512;
+static const uint HIGS_PARTITION_SIZE = 8192;
+static const uint HIGS_PARTITION_MAX_BINS = 8192;
+static const uint HIGS_SORT_RUN_SIZE = 4096;
 
 // Indirect linear dispatches tile workgroups over X and Y to stay within the 65535-group X limit.
 static const uint LINEAR_DISPATCH_WIDTH = 65535u;

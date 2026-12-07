@@ -65,6 +65,7 @@ def main():
     parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--backend", choices=("vulkan", "d3d12"), default="vulkan")
     parser.add_argument("--max-sort-pairs", type=int)
+    parser.add_argument("--higs-partition", action="store_true")
     parser.add_argument("--views", type=int, nargs="+", default=[0])
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--frames", type=int, default=100)
@@ -93,6 +94,7 @@ def main():
             appearance_config=AppearanceConfig(sh_degree=degree),
             raster_config=RasterConfig(
                 higs=name == "higs", mip_enabled="filter_3d" in snapshot,
+                higs_partition=name == "higs" and args.higs_partition,
                 kernel_size=snapshot.get("mip_kernel_size", 0.3),
             ),
         )
@@ -105,6 +107,7 @@ def main():
     report = {
         "ply": str(args.ply.resolve()), "cameras": str(args.cameras.resolve()),
         "backend": args.backend, "adapter": device.info.adapter_name,
+        "higs_partition": args.higs_partition,
         "dimensions": [args.width, args.height], "warmup": args.warmup,
         "load_ms": load_ms, "setup_ms": setup_ms,
         "buffers": {name: allocated_bytes(pipe.buffers) for name, pipe in pipelines.items()},
