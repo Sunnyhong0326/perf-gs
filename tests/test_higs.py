@@ -11,10 +11,10 @@ from trainer.config.config import AdamLRs, RasterConfig
 from trainer.data.dataset import simple_camera
 
 
-def _pipeline(device, *, higs, max_sort_pairs=4096):
+def _pipeline(device, *, higs, max_sort_pairs=4096, viewer_only=True):
     return TrainingPipeline(
         device, 65, 35, max_splats=HIGS_BATCH_SIZE + 1,
-        max_sort_pairs=max_sort_pairs, viewer_only=True, raster_config=RasterConfig(higs=higs),
+        max_sort_pairs=max_sort_pairs, viewer_only=viewer_only, raster_config=RasterConfig(higs=higs),
     )
 
 
@@ -63,6 +63,21 @@ def test_higs_matches_flat_tile_order_with_ragged_edges(gpu_device):
         else:
             assert (pairs, batches) == (0, 0)
             assert np.count_nonzero(actual) == 0
+
+
+def test_higs_training_preserves_the_projected_footprint(gpu_device):
+    footprints = []
+    count = 4
+    for higs in (False, True):
+        pipeline = _pipeline(gpu_device, higs=higs, viewer_only=False)
+        _load(pipeline, count)
+        pipeline.render(_camera())
+        records = pipeline.buffers.raster.projected_2d.storage.to_numpy().view(np.float32)
+        # Projected2DGaussian stores the center and covariance before depth.
+        footprints.append(records.reshape(pipeline.max_splats, -1)[:count, :5])
+    assert np.isfinite(footprints).all()
+    assert np.all(footprints[0][:, [2, 4]] > 0)
+    np.testing.assert_array_equal(footprints[1], footprints[0])
 
 
 def test_higs_pair_overflow_is_reported(gpu_device):
