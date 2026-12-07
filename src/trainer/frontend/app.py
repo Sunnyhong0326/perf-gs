@@ -439,7 +439,8 @@ class TrainingApplication:
                      "height": scene.height, "sh_degree": args.sh_degree}
             total = estimate_pipeline_bytes(
                 module, structure_aware=structure, max_sort_pairs=args.max_sort_pairs,
-                higs=self._config.raster.higs, ppisp_view_count=ppisp_view_count, **shape)
+                higs=self._config.raster.higs, higs_partition=self._config.raster.higs_partition,
+                ppisp_view_count=ppisp_view_count, **shape)
             if not args.no_viewer:
                 total += estimate_pipeline_bytes(module, viewer_only=True, **shape)
             return total + target_bytes
@@ -637,6 +638,8 @@ class TrainingApplication:
             "resolved": {
                 "densify_mode": resolved.densify_mode.value,
                 "renderer": "higs" if resolved.raster.higs else "tiled",
+                "higs_partition": resolved.raster.higs_partition,
+                "higs_replay_queue": resolved.raster.higs_replay_queue,
                 "downsample": sceneContext.colmapScene.downsample,
                 "width": sceneContext.width,
                 "height": sceneContext.height,

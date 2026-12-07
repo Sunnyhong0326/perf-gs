@@ -364,6 +364,8 @@ def build_report(
         "stbn": stbn_asset_fingerprint(args),
         "config": {
             "renderer": "higs" if pipeline.raster_config.higs else "tiled",
+            "higs_partition": pipeline.raster_config.higs_partition,
+            "higs_replay_queue": pipeline.raster_config.higs_replay_queue,
             "densify_mode": str(getattr(args, "densify_mode", "")),
             "mip_splatting": bool(args.mip_splatting),
             "seed": int(args.seed),

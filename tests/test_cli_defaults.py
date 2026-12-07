@@ -63,6 +63,8 @@ EXPECTED_DEFAULTS = {
     "max_splats": 2_600_000,
     "max_sort_pairs": None,
     "renderer": "tiled",
+    "higs_partition": False,
+    "higs_replay_queue": False,
     "final_splat_fraction": 1.0,
     "z_near_cull": 0.01,
     "profile_every": 0,

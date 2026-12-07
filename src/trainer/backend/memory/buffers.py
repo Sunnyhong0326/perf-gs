@@ -16,6 +16,9 @@ from trainer.backend.compute.execution import (
     HIGS_BATCH_SIZE,
     HIGS_MACRO_HEIGHT,
     HIGS_MACRO_WIDTH,
+    HIGS_PARTITION_MAX_BINS,
+    HIGS_PARTITION_SIZE,
+    HIGS_SORT_RUN_SIZE,
     RADIX_GLOBAL_HIST_SIZE,
     RADIX_PART_SIZE,
     RASTER_BUCKET_SIZE,
@@ -140,6 +143,18 @@ class SortResources:
 
 
 @dataclass
+class HiGSPartitionResources:
+    histogram: spy.NDBuffer
+    offsets: spy.NDBuffer
+    run_counts: spy.NDBuffer
+    run_offsets: spy.NDBuffer
+    run_total: spy.NDBuffer
+    dispatch_args: spy.NDBuffer
+    chunks: int
+    merge_levels: int
+
+
+@dataclass
 class HiGSResources:
     """Fixed-capacity batch records, FP32 color/transmittance, and frame status."""
     batches: spy.NDBuffer
@@ -152,6 +167,7 @@ class HiGSResources:
     capacity: int
     num_bins: int
     training: bool
+    partition: HiGSPartitionResources | None = None
 
 
 @dataclass
@@ -461,8 +477,25 @@ def _tile_grid(width: int, height: int) -> tuple[int, int]:
     return ceil_div(width, TILE_WIDTH), ceil_div(height, TILE_HEIGHT)
 
 
-def _allocate_higs(allocator, width, height, max_sort_pairs, *, training):
+def _allocate_higs(allocator, width, height, max_sort_pairs, max_splats, *, training, partition):
     num_bins = ceil_div(width, HIGS_MACRO_WIDTH) * ceil_div(height, HIGS_MACRO_HEIGHT)
+    partition_resources = None
+    if partition:
+        if num_bins > HIGS_PARTITION_MAX_BINS:
+            raise ValueError(f"HiGS partitioning supports at most {HIGS_PARTITION_MAX_BINS} macro-tiles")
+        chunks = ceil_div(max_splats, HIGS_PARTITION_SIZE)
+        merge_levels = (ceil_div(min(max_splats, max_sort_pairs), HIGS_SORT_RUN_SIZE) - 1).bit_length()
+        entries = chunks * num_bins
+        partition_resources = HiGSPartitionResources(
+            histogram=allocator.uint_buffer("higs.partition_histogram", entries),
+            offsets=allocator.uint_buffer("higs.partition_offsets", entries),
+            run_counts=allocator.uint_buffer("higs.run_counts", num_bins),
+            run_offsets=allocator.uint_buffer("higs.run_offsets", num_bins),
+            run_total=allocator.uint_buffer("higs.run_total", 1),
+            dispatch_args=allocator.indirect_buffer("higs.sort_dispatch_args", merge_levels + 2),
+            chunks=chunks,
+            merge_levels=merge_levels,
+        )
     max_batches = ceil_div(max_sort_pairs, HIGS_BATCH_SIZE) + num_bins
     macro_pixels = HIGS_MACRO_WIDTH * HIGS_MACRO_HEIGHT
     mask_words = ceil_div(HIGS_BATCH_SIZE, 32) * (macro_pixels // TILE_AREA)
@@ -477,6 +510,7 @@ def _allocate_higs(allocator, width, height, max_sort_pairs, *, training):
         capacity=max_batches,
         num_bins=num_bins,
         training=training,
+        partition=partition_resources,
     )
     hierarchy.frame_status.copy_from_numpy(np.zeros(2, dtype=np.uint32))
     return hierarchy
@@ -494,6 +528,7 @@ def allocate(
     _allocator=None,
     *,
     higs: bool = False,
+    higs_partition: bool = False,
     ppisp_view_count: int = 0,
 ) -> GaussianBuffers:
     """Allocate everything forward, backward, Adam and densification use."""
@@ -503,7 +538,8 @@ def allocate(
     num_tiles_x, num_tiles_y = _tile_grid(width, height)
     num_tiles = num_tiles_x * num_tiles_y
     max_buckets = max_raster_buckets(max_sort_pairs, num_tiles)
-    hierarchy = _allocate_higs(allocator, width, height, max_sort_pairs, training=True) if higs else None
+    hierarchy = (_allocate_higs(allocator, width, height, max_sort_pairs, max_splats,
+                                training=True, partition=higs_partition) if higs else None)
     num_bins = hierarchy.num_bins if hierarchy is not None else num_tiles
 
     primitive_values = allocator.typed_buffer("primitive.values", types.gaussian, max_splats)
@@ -565,7 +601,8 @@ def allocate(
     scratch_arena = _make_scratch_arena(allocator, types, max_splats, sh_rest_floats)
     actions = allocator.uint_buffer("densification.actions", max_splats)
     valid_mask = allocator.uint_buffer("densification.valid_mask", max_splats)
-    scan = _allocate_scan(allocator, max(max_splats, num_bins), with_work=True)
+    scan_entries = num_bins * hierarchy.partition.chunks if hierarchy and hierarchy.partition else num_bins
+    scan = _allocate_scan(allocator, max(max_splats, scan_entries), with_work=True)
     densification = DensificationResources(
         grad_mean_2d_mag=grad_mean_2d_mag,
         visibility_count=visibility_count,
@@ -662,6 +699,7 @@ def allocate_viewer(
     _allocator=None,
     *,
     higs: bool = False,
+    higs_partition: bool = False,
 ) -> GaussianBuffers:
     """Allocate only what the forward pass reads (several GB less than :func:`allocate`)."""
     types = _reflect_types(shared_data_module)
@@ -669,7 +707,8 @@ def allocate_viewer(
     num_tiles_x, num_tiles_y = _tile_grid(width, height)
     num_tiles = num_tiles_x * num_tiles_y
     max_buckets = max_raster_buckets(max_sort_pairs, num_tiles)
-    hierarchy = _allocate_higs(allocator, width, height, max_sort_pairs, training=False) if higs else None
+    hierarchy = (_allocate_higs(allocator, width, height, max_sort_pairs, max_splats,
+                                training=False, partition=higs_partition) if higs else None)
     num_bins = hierarchy.num_bins if hierarchy is not None else num_tiles
 
     primitive_values = allocator.typed_buffer("primitive.values", types.gaussian, max_splats)
@@ -692,7 +731,8 @@ def allocate_viewer(
         "raster_checkpoints", "uint2", max_buckets * TILE_AREA)
     output_image = allocator.tex(spy.Format.rgba32_float, "output_image")
     gaussian_count_per_pixel = allocator.tex(spy.Format.r32_uint, "gaussian_count_per_pixel")
-    scan = _allocate_scan(allocator, max(max_splats, num_bins), with_work=False)
+    scan_entries = num_bins * hierarchy.partition.chunks if hierarchy and hierarchy.partition else num_bins
+    scan = _allocate_scan(allocator, max(max_splats, scan_entries), with_work=False)
     raster = RasterResources(
         projected_2d=projected_2d,
         blend_data=blend_data,

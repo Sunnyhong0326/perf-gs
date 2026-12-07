@@ -131,6 +131,31 @@ void higsEmitBatches(
 groupshared BlendData gs_splats[HIGS_BATCH_SIZE];
 groupshared uint gs_tile_words[HIGS_MASK_WORDS];
 groupshared uint gs_tile_live[HIGS_TILES];
+groupshared uint gs_replay_tiles;
+
+uint claimReplayTile()
+{
+    uint tile = HIGS_TILES;
+    if (WaveIsFirstLane())
+    {
+        for (;;)
+        {
+            uint pending;
+            InterlockedOr(gs_replay_tiles, 0u, pending);
+            if (pending == 0u) break;
+            uint index = uint(firstbitlow(pending));
+            uint bit = 1u << index;
+            uint previous;
+            InterlockedAnd(gs_replay_tiles, ~bit, previous);
+            if ((previous & bit) != 0u)
+            {
+                tile = index;
+                break;
+            }
+        }
+    }
+    return WaveReadLaneFirst(tile);
+}
 
 // Fill the tile-major masks using the ellipse's horizontal span in each fine row.
 void markFineTiles(BlendData splat, uint slot, uint2 origin, uint2 frame)
@@ -375,6 +400,7 @@ void higsBackward(
     uniform uint track_blend_weight,
     uniform uint track_screen_grad,
     uniform uint pixel_phase,
+    uniform uint dynamic_tiles,
 #if STBN_ENABLED
     StructuredBuffer<uint> stbn_table,
     uniform uint2 stbn_dims,
@@ -395,6 +421,7 @@ void higsBackward(
     uint2 frame = uint2(camera[0].image_size);
     uint2 origin = macroOrigin(descriptor.x, frame);
     uint mask = active_masks[batch];
+    if (lane == 0u) gs_replay_tiles = mask;
     for (uint i = lane; i < HIGS_MASK_WORDS; i += HIGS_GROUP_SIZE)
         gs_tile_words[i] = saved_masks[batch * HIGS_MASK_WORDS + i];
     for (uint i = lane; i < count; i += HIGS_GROUP_SIZE)
@@ -410,7 +437,10 @@ void higsBackward(
     uint phase = pixel_phase % BACKWARD_PIXEL_STRIDE;
     float stride_scale = float(BACKWARD_PIXEL_STRIDE);
     bool wave_reduction = tile_workers % wave_size == 0u;
-    for (uint tile = lane / tile_workers; tile < HIGS_TILES; tile += HIGS_GROUP_SIZE / tile_workers)
+    bool use_queue = dynamic_tiles != 0u && tile_workers == wave_size;
+    for (uint tile = use_queue ? claimReplayTile() : lane / tile_workers;
+         tile < HIGS_TILES;
+         tile = use_queue ? claimReplayTile() : tile + HIGS_GROUP_SIZE / tile_workers)
     {
         if ((mask & (1u << tile)) == 0u) continue;
         float2 center[2];

@@ -65,12 +65,14 @@ def default_sort_pairs(max_splats: int, viewer_only: bool = False) -> int:
 def estimate_pipeline_bytes(module: spy.Module, *, max_splats: int, width: int,
                             height: int, sh_degree: int, structure_aware: bool = False,
                             viewer_only: bool = False, max_sort_pairs: int | None = None,
-                            higs: bool = False, ppisp_view_count: int = 0) -> int:
+                            higs: bool = False, higs_partition: bool = False,
+                            ppisp_view_count: int = 0) -> int:
     """Base GPU bytes a pipeline of this shape allocates (no GPU work)."""
     sizes = {"max_splats": max_splats, "width": width, "height": height,
              "max_sort_pairs": max_sort_pairs or default_sort_pairs(max_splats, viewer_only),
              "sh_rest_floats": sh_rest_coeffs(sh_degree) * 3}
     sizes["higs"] = higs
+    sizes["higs_partition"] = higs_partition
     if not viewer_only:
         sizes["structure_aware"] = structure_aware
         sizes["ppisp_view_count"] = ppisp_view_count
@@ -124,6 +126,11 @@ class TrainingPipeline:
         if viewer_only and raster_config.cluster_cull:
             raster_config = replace(raster_config, cluster_cull=False)
         self.raster_config = raster_config
+        self._higs_status_readback = (
+            device.create_buffer(size=8, usage=spy.BufferUsage.copy_destination,
+                                 memory_type=spy.MemoryType.read_back, label="higs_status_readback")
+            if raster_config.higs and not viewer_only else None
+        )
         self.loss_config = loss_config or LossConfig()
         self.regularization_config = regularization_config or RegularizationConfig()
         rest = (initial_state or {}).get("features_rest")
@@ -160,6 +167,7 @@ class TrainingPipeline:
         sizes = dict(max_splats=self.max_splats, width=self.width, height=self.height,
                      max_sort_pairs=self.max_sort_pairs, sh_rest_floats=self._sh_rest_floats)
         sizes["higs"] = self.raster_config.higs
+        sizes["higs_partition"] = self.raster_config.higs_partition
         if not self.viewer_only:
             sizes["structure_aware"] = self._structure_aware
             sizes["ppisp_view_count"] = len(self._ppisp_views)
@@ -356,11 +364,16 @@ class TrainingPipeline:
             contextual = self._current_render_state()
         group = self.commands.marker_group
         if self.raster_config.higs:
-            # shortcut: the synchronous check costs one submit; use GPU status guards
-            # when training can abort an overflowing step without a host readback.
-            with self.commands.recording("higs_forward"), group("forward"):
-                self.record_forward(camera, contextual)
-            self.read_higs_counts()
+            hierarchy = self.buffers.raster.higs
+            readback = self._higs_status_readback
+            assert hierarchy is not None and readback is not None
+            # Copy within the forward submission so validation only waits for that fence.
+            with self.commands.recording("higs_forward") as transaction:
+                with group("forward"):
+                    self.record_forward(camera, contextual)
+                transaction.batch.encoder.copy_buffer(readback, 0, hierarchy.frame_status.storage, 0, 8)
+            self.runtime.wait_for_submit(self.commands.last_submit_id)
+            self._check_higs_counts(readback)
         self.set_extinction_hardness(contextual.hardness_value)
         self.set_active_sh_degree(contextual.sh_degree)
         step = self.iteration
@@ -405,7 +418,12 @@ class TrainingPipeline:
         if hierarchy is None:
             raise ValueError("HiGS counts require the HiGS renderer")
         with self.gpu_lock:
-            pairs, batches = map(int, hierarchy.frame_status.storage.to_numpy().view(np.uint32))
+            return self._check_higs_counts(hierarchy.frame_status.storage)
+
+    def _check_higs_counts(self, status: spy.Buffer) -> tuple[int, int]:
+        hierarchy = self.buffers.raster.higs
+        assert hierarchy is not None
+        pairs, batches = map(int, status.to_numpy().view(np.uint32))
         if pairs > self.max_sort_pairs or batches > hierarchy.capacity:
             raise RuntimeError(
                 f"HiGS capacity exceeded: {pairs:,}/{self.max_sort_pairs:,} macro pairs, "

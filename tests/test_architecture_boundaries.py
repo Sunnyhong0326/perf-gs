@@ -51,7 +51,8 @@ def test_capability_resources_are_real_dataclasses() -> None:
 def test_pipeline_configuration_is_responsibility_scoped() -> None:
     assert not hasattr(config, "RenderConfig")
     assert tuple(config.RasterConfig.__dataclass_fields__) == (
-        "z_near_cull", "cluster_cull", "mip_enabled", "kernel_size", "higs")
+        "z_near_cull", "cluster_cull", "mip_enabled", "kernel_size", "higs",
+        "higs_partition", "higs_replay_queue")
     assert tuple(config.CompositorConfig.__dataclass_fields__) == (
         "extinction_hardness",)
     assert tuple(config.LossConfig.__dataclass_fields__) == (

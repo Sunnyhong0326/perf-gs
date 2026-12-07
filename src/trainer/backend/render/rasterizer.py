@@ -24,6 +24,7 @@ from trainer.backend.memory.buffers import (
     SphericalHarmonicsResources,
     ceil_div,
 )
+from trainer.backend.render.higs_partition import HiGSPartition
 from trainer.common.lens import COS4_SRGB_EXPONENT
 from trainer.config.config import IterationContextualVariables, RasterConfig
 from trainer.data.dataset import Camera
@@ -84,6 +85,8 @@ class Rasterizer(ComputePass):
         self._scan = scan
         self._sort = sort
         self._depth_sort = RadixSort(commands, kernels, raster.depth_sort)
+        self._partition = (HiGSPartition(commands, kernels)
+                           if raster.higs is not None and raster.higs.partition is not None else None)
         self.config = config
         self.natural_vignetting: float = 0.0  # Existing False/True map to flat/full strength.
         self.width = width
@@ -192,6 +195,13 @@ class Rasterizer(ComputePass):
                     active_sh_degree=contextual.sh_degree,
                     rest_floats=self._sh.rest_floats,
                     max_splats=capacity)
+
+        if self._partition is not None:
+            self.sorted_values = self._partition.record(
+                raster=r, camera=self.camera_buffer, scan=self._scan,
+                sort=self._sort.resources, max_splats=capacity)
+            self._record_higs(contextual.hardness_value)
+            return
 
         with self._marker_group("depth_sort"):
             _, _, depth_sorted_ids = self._depth_sort.sort(r.depth_count, key_bits=32)

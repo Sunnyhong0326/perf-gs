@@ -11,10 +11,11 @@ from trainer.config.config import AdamLRs, RasterConfig
 from trainer.data.dataset import simple_camera
 
 
-def _pipeline(device, *, higs, max_sort_pairs=4096, viewer_only=True):
+def _pipeline(device, *, higs, max_sort_pairs=4096, viewer_only=True, partition=False):
     return TrainingPipeline(
         device, 65, 35, max_splats=HIGS_BATCH_SIZE + 1,
-        max_sort_pairs=max_sort_pairs, viewer_only=viewer_only, raster_config=RasterConfig(higs=higs),
+        max_sort_pairs=max_sort_pairs, viewer_only=viewer_only,
+        raster_config=RasterConfig(higs=higs, higs_partition=partition),
     )
 
 
@@ -38,10 +39,11 @@ def _load(pipeline, count):
     pipeline.set_extinction_hardness(1.4)
 
 
-def test_higs_matches_flat_tile_order_with_ragged_edges(gpu_device):
+@pytest.mark.parametrize("partition", [False, True])
+def test_higs_matches_flat_tile_order_with_ragged_edges(gpu_device, partition):
     camera = _camera()
     tiled = _pipeline(gpu_device, higs=False)
-    higs = _pipeline(gpu_device, higs=True)
+    higs = _pipeline(gpu_device, higs=True, partition=partition)
     for count in (0, 1, HIGS_BATCH_SIZE - 1, HIGS_BATCH_SIZE, HIGS_BATCH_SIZE + 1, 0):
         if count:
             _load(tiled, count)
@@ -80,8 +82,9 @@ def test_higs_training_preserves_the_projected_footprint(gpu_device):
     np.testing.assert_array_equal(footprints[1], footprints[0])
 
 
-def test_higs_pair_overflow_is_reported(gpu_device):
-    higs = _pipeline(gpu_device, higs=True, max_sort_pairs=1)
+@pytest.mark.parametrize("partition", [False, True])
+def test_higs_pair_overflow_is_reported(gpu_device, partition):
+    higs = _pipeline(gpu_device, higs=True, max_sort_pairs=1, partition=partition)
     _load(higs, 4)
     with pytest.raises(RuntimeError, match="HiGS capacity exceeded"):
         higs.render(_camera())
@@ -89,6 +92,80 @@ def test_higs_pair_overflow_is_reported(gpu_device):
         higs.read_output_image(),
         np.broadcast_to([1, 0, 1, 1], (35, 65, 4)),
     )
+
+
+def test_higs_segmented_sort_matches_stable_assembly(gpu_device):
+    capacity = 8193
+    camera = simple_camera(1, 1, eye=(0, 0, 0), target=(0, 0, 1))
+    rng = np.random.default_rng(81)
+    means = np.zeros((capacity, 3), dtype=np.float32)
+    means[:, 2] = rng.integers(2, 10, size=capacity)
+    for partition in (False, True):
+        pipeline = TrainingPipeline(
+            gpu_device, 1, 1, max_splats=capacity, max_sort_pairs=capacity, viewer_only=True,
+            raster_config=RasterConfig(higs=True, higs_partition=partition),
+        )
+        pipeline.load_snapshot(
+            means=means,
+            log_scales=np.full((capacity, 3), -2.0, dtype=np.float32),
+            rot_quats=np.tile([1, 0, 0, 0], (capacity, 1)).astype(np.float32),
+            opacities=np.full(capacity, 0.008, dtype=np.float32),
+            color_logits=np.zeros((capacity, 3), dtype=np.float32),
+        )
+        for count in (0, 1, 1024, 1025, 2048, 2049, 4096, 4097, 8192, capacity, 0):
+            pipeline.buffers.primitive.active_count.copy_from_numpy(np.array([count], dtype=np.uint32))
+            pipeline.render(camera)
+            assert pipeline.read_higs_counts()[0] == count
+            sorted_ids = pipeline.rasterizer.sorted_values.storage.to_numpy().view(np.uint32)[:count]
+            expected = np.argsort(means[:count, 2], kind="stable")
+            np.testing.assert_array_equal(sorted_ids, expected)
+
+
+@pytest.mark.parametrize("partition,queue", [(True, False), (False, True), (True, True)])
+def test_higs_partition_and_replay_queue_match_training_gradients(gpu_device, partition, queue):
+    count = 21
+    rng = np.random.default_rng(6)
+    means = np.ones((count, 3), dtype=np.float32)
+    means[:, :2] = rng.uniform(-1.5, 1.5, (count, 2))
+    means[:, 2] = rng.uniform(2.5, 3.5, count)
+    seed = rng.uniform(-1, 1, (35, 65, 4)).astype(np.float32)
+    frames, gradients, segments = [], [], []
+    for new_partition, new_queue in ((False, False), (partition, queue)):
+        pipeline = TestPipeline(
+            gpu_device, 65, 35, max_splats=count, max_sort_pairs=128,
+            raster_config=RasterConfig(higs=True, higs_partition=new_partition,
+                                       higs_replay_queue=new_queue),
+        )
+        pipeline.load_snapshot(
+            means=means,
+            log_scales=np.full((count, 3), -1.0, dtype=np.float32),
+            rot_quats=np.tile([1, 0, 0, 0], (count, 1)).astype(np.float32),
+            opacities=np.full(count, 0.5, dtype=np.float32),
+            color_logits=np.zeros((count, 3), dtype=np.float32),
+        )
+        pipeline.render(_camera())
+        frames.append(pipeline.read_output_image())
+        raster = pipeline.buffers.raster
+        pairs, _ = pipeline.read_higs_counts()
+        segments.append((
+            raster.tile_start.storage.to_numpy().view(np.uint32),
+            raster.tile_end.storage.to_numpy().view(np.uint32),
+            pipeline.rasterizer.sorted_values.storage.to_numpy().view(np.uint32)[:pairs],
+        ))
+        pipeline.buffers.loss.image_gradient.copy_from_numpy(seed)
+        pipeline.run_backward()
+        gradients.append(pipeline.read_gradients())
+    np.testing.assert_array_equal(frames[0], frames[1])
+    if partition:
+        old_start, old_end, old_ids = segments[0]
+        new_start, new_end, new_ids = segments[1]
+        live = old_start != old_end
+        np.testing.assert_array_equal(new_end - new_start, old_end - old_start)
+        np.testing.assert_array_equal(new_start[live], old_start[live])
+        np.testing.assert_array_equal(new_ids, old_ids)
+    assert any(np.any(values) for values in gradients[0].values())
+    for name in gradients[0]:
+        np.testing.assert_array_equal(gradients[0][name], gradients[1][name], err_msg=name)
 
 
 def test_higs_matches_flat_fp32_compositor(gpu_device):
@@ -144,10 +221,11 @@ def test_higs_batch_overflow_is_reported_and_next_frame_recovers(gpu_device):
     assert np.count_nonzero(higs.read_output_image()[..., 3]) > 0
 
 
-def test_higs_training_overflow_leaves_optimizer_and_splats_unchanged(gpu_device):
+@pytest.mark.parametrize("partition", [False, True])
+def test_higs_training_overflow_leaves_optimizer_and_splats_unchanged(gpu_device, partition):
     pipeline = TrainingPipeline(
         gpu_device, 65, 35, max_splats=8, max_sort_pairs=1,
-        raster_config=RasterConfig(higs=True),
+        raster_config=RasterConfig(higs=True, higs_partition=partition),
     )
     _load(pipeline, 4)
     before = pipeline.primitives.read()
