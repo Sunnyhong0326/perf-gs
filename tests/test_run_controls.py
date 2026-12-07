@@ -44,6 +44,7 @@ class _Pipeline:
         self.on_render = lambda _count: None
         self.runtime = SimpleNamespace(wait_for_idle=lambda: None)
         self.max_splats, self.max_sort_pairs = 7, 64
+        self.raster_config = SimpleNamespace(higs=False)
         self.primitives = SimpleNamespace(count=lambda: 7)
         self.buffers = SimpleNamespace(sort=SimpleNamespace(
             stats=SimpleNamespace(to_numpy=lambda: np.array([9, 0], dtype=np.uint32))))

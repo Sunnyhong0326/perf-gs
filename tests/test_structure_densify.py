@@ -17,15 +17,16 @@ import numpy as np
 import pytest
 
 from _pipeline_testkit import TestPipeline
-from trainer.config.config import DensifyConfig, StructureConfig
+from trainer.config.config import DensifyConfig, RasterConfig, StructureConfig
 from trainer.data.dataset import simple_camera
 
 
-def _setup(gpu_device, max_splats: int = 256, sh_degree: int = 0) -> TestPipeline:
+def _setup(gpu_device, max_splats: int = 256, sh_degree: int = 0, *, higs: bool = False) -> TestPipeline:
     from trainer.config.config import AppearanceConfig
 
     return TestPipeline(device=gpu_device, width=64, height=64, max_splats=max_splats,
                         max_sort_pairs=max(1024, max_splats * 16),
+                        raster_config=RasterConfig(higs=higs),
                         appearance_config=AppearanceConfig(sh_degree=sh_degree))
 
 
@@ -441,7 +442,8 @@ def test_anisotropic_split_preserves_covariance(gpu_device) -> None:
         f"grid is not centered on the parent: mean-of-means = {mu_bar}")
 
 
-def test_scoring_kernel_flags_large_gaussian(gpu_device) -> None:
+@pytest.mark.parametrize("higs", [False, True])
+def test_scoring_kernel_flags_large_gaussian(gpu_device, higs) -> None:
     """The scoring kernel itself: a LARGE gaussian against a high-frequency
     structure field (large lambda1) yields eta > 1 (splits), while a TINY
     gaussian against the same field does not."""
@@ -485,7 +487,7 @@ def test_scoring_kernel_flags_large_gaussian(gpu_device) -> None:
         p.buffers.densification.grad_mean_2d_mag.copy_from_numpy(mag)
 
     # Large gaussian -> big projected extent -> eta > 1 -> should split.
-    p_big = _setup(gpu_device)
+    p_big = _setup(gpu_device, higs=higs)
     _one_gaussian(p_big, scale=0.5)
     _score(p_big)
     _set_grad_high(p_big)
@@ -494,7 +496,7 @@ def test_scoring_kernel_flags_large_gaussian(gpu_device) -> None:
     actions_big = _count_actions(p_big, pre_big)
 
     # Tiny gaussian -> small extent -> eta < 1 -> no split.
-    p_small = _setup(gpu_device)
+    p_small = _setup(gpu_device, higs=higs)
     _one_gaussian(p_small, scale=0.001)
     _score(p_small)
     _set_grad_high(p_small)

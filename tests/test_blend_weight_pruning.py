@@ -15,16 +15,18 @@ import pytest
 from _gpu_testkit import get_slang_session
 from _pipeline_testkit import TestPipeline
 
-from trainer.config.config import DensifyConfig, StructureConfig
-from trainer.config.config import DensificationProperties, IterationContextualVariables
+from trainer.config.config import (
+    DensificationProperties, DensifyConfig, IterationContextualVariables, RasterConfig, StructureConfig,
+)
 from trainer.data.dataset import simple_camera
 
 SIZE = 32
 FIXED_SCALE = 65536.0
 
 
-def _pipeline(gpu_device) -> TestPipeline:
-    return TestPipeline(device=gpu_device, width=SIZE, height=SIZE, max_splats=16)
+def _pipeline(gpu_device, *, higs: bool = False) -> TestPipeline:
+    return TestPipeline(device=gpu_device, width=SIZE, height=SIZE, max_splats=16,
+                        raster_config=RasterConfig(higs=higs))
 
 
 def _splats(x: list[float], z: list[float], opacity: list[float]) -> dict:
@@ -59,8 +61,9 @@ def _backward(pipeline: TestPipeline, camera, track: bool) -> None:
     pipeline.runtime.wait_for_idle()
 
 
-def test_backward_tracks_the_blend_weight(gpu_device) -> None:
-    pipeline = _pipeline(gpu_device)
+@pytest.mark.parametrize("higs", [False, True])
+def test_backward_tracks_the_blend_weight(gpu_device, higs) -> None:
+    pipeline = _pipeline(gpu_device, higs=higs)
     camera = simple_camera(width=SIZE, height=SIZE, eye=(0.0, 0.0, 0.0),
                            target=(0.0, 0.0, 1.0), up=(0.0, 1.0, 0.0),
                            fovy_degrees=60.0)

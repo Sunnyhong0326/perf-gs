@@ -111,6 +111,12 @@ python scripts/debug/compare_higs.py model.ply cameras.json --views 0 10 --outpu
 The comparison fails on overflow, empty output, or non-finite pixels. It records linear render
 differences, GPU timing samples, and device allocation sizes for both renderers.
 
+For experimental batch training, pass `--renderer higs --final-splat-fraction 1`.
+If image-removal pruning is requested, the run reports that it is using the tiled renderer.
+The HiGS trainer checks forward capacity before each optimizer step.
+It uses FP32 partials and records the last reached batch and final transmittance for backward.
+The run report includes the mean and p99 of reached batches per pixel.
+
 The viewer restores the lens response recorded in the PLY. External renderers need the same camera intrinsics and radial gain to match playback. [PLY metadata and rendering formula](mipnerf360_3k.md#camera-response-and-ply-playback)
 
 ## Testing and diagnostics

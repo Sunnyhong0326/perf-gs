@@ -70,9 +70,8 @@ def estimate_pipeline_bytes(module: spy.Module, *, max_splats: int, width: int,
     sizes = {"max_splats": max_splats, "width": width, "height": height,
              "max_sort_pairs": max_sort_pairs or default_sort_pairs(max_splats, viewer_only),
              "sh_rest_floats": sh_rest_coeffs(sh_degree) * 3}
-    if viewer_only:
-        sizes["higs"] = higs
-    else:
+    sizes["higs"] = higs
+    if not viewer_only:
         sizes["structure_aware"] = structure_aware
         sizes["ppisp_view_count"] = ppisp_view_count
     return buffers.estimate_allocation_bytes(module, viewer_only=viewer_only, **sizes)
@@ -122,8 +121,6 @@ class TrainingPipeline:
         if raster_config is None and initial_state and "mip_kernel_size" in initial_state:
             raster_config = RasterConfig(mip_enabled=True, kernel_size=initial_state["mip_kernel_size"])
         raster_config = raster_config or RasterConfig()
-        if raster_config.higs and not viewer_only:
-            raise ValueError("HiGS currently requires a render-only pipeline")
         if viewer_only and raster_config.cluster_cull:
             raster_config = replace(raster_config, cluster_cull=False)
         self.raster_config = raster_config
@@ -162,9 +159,8 @@ class TrainingPipeline:
     def _allocation_sizes(self) -> dict:
         sizes = dict(max_splats=self.max_splats, width=self.width, height=self.height,
                      max_sort_pairs=self.max_sort_pairs, sh_rest_floats=self._sh_rest_floats)
-        if self.viewer_only:
-            sizes["higs"] = self.raster_config.higs
-        else:
+        sizes["higs"] = self.raster_config.higs
+        if not self.viewer_only:
             sizes["structure_aware"] = self._structure_aware
             sizes["ppisp_view_count"] = len(self._ppisp_views)
         return sizes
@@ -243,10 +239,11 @@ class TrainingPipeline:
         self.morton = MortonReorder(
             commands, kernels, primitive=b.primitive, adam=b.adam, eta=b.eta, sh=b.sh,
             sort=self.sort, scan=self.scan, arena=arena, capacity=capacity)
-        self.removal_pruner = RemovalPruner(
-            commands, kernels, rasterizer=self.rasterizer, raster=b.raster,
-            scores=b.densification.blend_weight, primitives=self.primitives,
-            densifier=self.simple_densifier, capacity=capacity)
+        if not self.raster_config.higs:
+            self.removal_pruner = RemovalPruner(
+                commands, kernels, rasterizer=self.rasterizer, raster=b.raster,
+                scores=b.densification.blend_weight, primitives=self.primitives,
+                densifier=self.simple_densifier, capacity=capacity)
 
     @property
     def last_submit_id(self) -> int:
@@ -354,9 +351,16 @@ class TrainingPipeline:
 
     def train_step(self, camera: Camera, *, lrs: AdamLRs,
                    contextual: IterationContextualVariables | None = None) -> None:
-        """Forward, loss, backward, regularization and Adam in one submit."""
+        """Record a step. HiGS checks forward capacity before mutating training state."""
         if contextual is None:
             contextual = self._current_render_state()
+        group = self.commands.marker_group
+        if self.raster_config.higs:
+            # shortcut: the synchronous check costs one submit; use GPU status guards
+            # when training can abort an overflowing step without a host readback.
+            with self.commands.recording("higs_forward"), group("forward"):
+                self.record_forward(camera, contextual)
+            self.read_higs_counts()
         self.set_extinction_hardness(contextual.hardness_value)
         self.set_active_sh_degree(contextual.sh_degree)
         step = self.iteration
@@ -364,10 +368,10 @@ class TrainingPipeline:
         slot = ppisp.slot(contextual.ppisp_view_index, step) if ppisp is not None else None
         output = self.buffers.raster.output_image
         gradient = self.buffers.loss.image_gradient
-        group = self.commands.marker_group
         with self.commands.recording("train_step"):
-            with group("forward"):
-                self.record_forward(camera, contextual)
+            if not self.raster_config.higs:
+                with group("forward"):
+                    self.record_forward(camera, contextual)
             with group("loss"):
                 rendered = ppisp.record_forward(output, slot) if slot is not None else output
                 self.record_loss(contextual, rendered=rendered)
@@ -401,7 +405,7 @@ class TrainingPipeline:
         if hierarchy is None:
             raise ValueError("HiGS counts require the HiGS renderer")
         with self.gpu_lock:
-            pairs, batches = map(int, hierarchy.frame_status.to_numpy().view(np.uint32))
+            pairs, batches = map(int, hierarchy.frame_status.storage.to_numpy().view(np.uint32))
         if pairs > self.max_sort_pairs or batches > hierarchy.capacity:
             raise RuntimeError(
                 f"HiGS capacity exceeded: {pairs:,}/{self.max_sort_pairs:,} macro pairs, "

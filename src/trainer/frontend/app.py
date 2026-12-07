@@ -439,7 +439,7 @@ class TrainingApplication:
                      "height": scene.height, "sh_degree": args.sh_degree}
             total = estimate_pipeline_bytes(
                 module, structure_aware=structure, max_sort_pairs=args.max_sort_pairs,
-                ppisp_view_count=ppisp_view_count, **shape)
+                higs=self._config.raster.higs, ppisp_view_count=ppisp_view_count, **shape)
             if not args.no_viewer:
                 total += estimate_pipeline_bytes(module, viewer_only=True, **shape)
             return total + target_bytes
@@ -636,6 +636,7 @@ class TrainingApplication:
             "cli_args": dict(vars(self.args)),
             "resolved": {
                 "densify_mode": resolved.densify_mode.value,
+                "renderer": "higs" if resolved.raster.higs else "tiled",
                 "downsample": sceneContext.colmapScene.downsample,
                 "width": sceneContext.width,
                 "height": sceneContext.height,
@@ -870,7 +871,8 @@ class TrainingLoop:
         self.instrumentation = LoopInstrumentation(
             profiler=runtime.profiler,
             stage_timing=StageTimingRecorder(every=int(args.stage_timing_every or 0),
-                                             total_iters=int(args.iters)),
+                                             total_iters=int(args.iters),
+                                             kernel_timing=args.kernel_timing),
         )
 
     def launch_training_loop(self) -> TrainingResult:

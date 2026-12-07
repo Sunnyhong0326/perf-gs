@@ -62,6 +62,7 @@ EXPECTED_DEFAULTS = {
     "lambda_ssim": 0.3,
     "max_splats": 2_600_000,
     "max_sort_pairs": None,
+    "renderer": "tiled",
     "final_splat_fraction": 1.0,
     "z_near_cull": 0.01,
     "profile_every": 0,
@@ -143,6 +144,7 @@ EXPECTED_DEFAULTS = {
     "save_test_renders": False,
     "render_fps_frames": 0,
     "stage_timing_every": 0,
+    "kernel_timing": False,
     # None (not ()) so "no explicit ladder" is distinguishable from "an empty
     # one was passed"; ScheduleConfig.from_args normalizes both to ().
     "eval_iters": None,

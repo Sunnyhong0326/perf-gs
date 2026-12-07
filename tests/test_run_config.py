@@ -21,6 +21,13 @@ def _args(*flags: str):
     return build_parser().parse_args(list(flags))
 
 
+def test_higs_uses_tiled_renderer_for_image_removal_pruning(capsys) -> None:
+    assert RunConfig.from_args(_args("--renderer", "higs"), 1.0).raster.higs
+    args = _args("--renderer", "higs", "--final-splat-fraction", "0.75")
+    assert not RunConfig.from_args(args, 1.0).raster.higs
+    assert "Using tiled rendering for image-removal pruning" in capsys.readouterr().out
+
+
 def test_holdout_split_on() -> None:
     test_indices, train_indices = holdout_split(10, 4, holdout=True)
     assert test_indices == [0, 4, 8]

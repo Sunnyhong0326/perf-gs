@@ -149,6 +149,14 @@ _EARLY_OUT_TRANSMITTANCE = 1e-4
 def _overdraw(pipeline: "TrainingPipeline", alpha: np.ndarray) -> dict:
     """Blend-loop work of the frame just rendered: per-pixel walk length (what the backward
     replays), tile-splat pairs sorted, and the share of pixels that went opaque early."""
+    if pipeline.raster_config.higs:
+        pairs, batches = pipeline.read_higs_counts()
+        replay = pipeline.buffers.raster.gaussian_count_per_pixel.to_numpy()
+        return {
+            "macro_pairs": pairs, "higs_batches": batches,
+            "replay_batches_mean": float(replay.mean()),
+            "replay_batches_p99": float(np.percentile(replay, 99)),
+        }
     tile_counts, walk, _, _ = pipeline.read_bin_debug()
     return {
         "walk_mean": float(walk.mean()),
@@ -230,8 +238,11 @@ def evaluate_test_views(
         "psnr_srgb_std_views": _std("psnr_srgb"),
         "ssim_srgb_std_views": _std("ssim_srgb"),
         "lpips_std_views": _std("lpips"),
-        "overdraw": {key: _mean(key) for key in
-                     ("walk_mean", "walk_p99", "tile_pairs", "early_out_fraction")},
+        "overdraw": {key: _mean(key) for key in (
+            ("macro_pairs", "higs_batches", "replay_batches_mean", "replay_batches_p99")
+            if pipeline.raster_config.higs else
+            ("walk_mean", "walk_p99", "tile_pairs", "early_out_fraction")
+        )},
         "n_test_views": len(per_view),
         "n_lpips_views": sum(1 for r in per_view
                              if r.get("lpips") is not None),
@@ -352,6 +363,7 @@ def build_report(
         },
         "stbn": stbn_asset_fingerprint(args),
         "config": {
+            "renderer": "higs" if pipeline.raster_config.higs else "tiled",
             "densify_mode": str(getattr(args, "densify_mode", "")),
             "mip_splatting": bool(args.mip_splatting),
             "seed": int(args.seed),

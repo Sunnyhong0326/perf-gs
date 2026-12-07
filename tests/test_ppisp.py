@@ -135,7 +135,10 @@ def _write_exposure_scene(device, root):
     return stops
 
 
-def test_ppisp_improves_canonical_heldout_and_exports_standard_ply(gpu_device, tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("renderer", ["tiled", "higs"])
+def test_ppisp_improves_canonical_heldout_and_exports_standard_ply(
+    gpu_device, tmp_path, monkeypatch, renderer,
+) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("trainer.frontend.app.create_training_device", lambda _args: gpu_device)
     monkeypatch.setattr("trainer.frontend.app.available_bytes", lambda *_: None)
@@ -145,6 +148,7 @@ def test_ppisp_improves_canonical_heldout_and_exports_standard_ply(gpu_device, t
     for toggle in ("--no-ppisp", "--ppisp"):
         args = parse_args([
             "--scene", str(root), "--no-viewer", "--downsample", "1", "--no-stereo-init",
+            "--renderer", renderer,
             "--no-auto-lens", "--no-mip-splatting", "--densify-mode", "none",
             "--sh-degree", "0", "--init-opacity", "0.55", "--iters", "650",
             "--max-splats", "32", "--max-sort-pairs", "1024", "--adam-moments", "fp32",
@@ -156,8 +160,10 @@ def test_ppisp_improves_canonical_heldout_and_exports_standard_ply(gpu_device, t
         app.prepare_training_context()
         app.run_training_and_post(hold_viewer=False)
         pipeline, scene = app.pipeline, app.scene_context
+        assert pipeline.raster_config.higs == (renderer == "higs")
         score = json.loads((app.paths.root / "test_psnr.json").read_text())["psnr_srgb"]
         report = json.loads((app.paths.root / "run_report.json").read_text())
+        assert report["config"]["renderer"] == renderer
         sweep = json.loads((app.paths.root / "eval_curve.jsonl").read_text())
         assert score == report["quality"]["psnr_srgb"] == sweep["psnr_srgb"]
         scores.append(score)

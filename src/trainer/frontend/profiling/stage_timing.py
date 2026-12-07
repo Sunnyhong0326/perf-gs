@@ -18,8 +18,8 @@ STAGE_MAP: dict[str, tuple[str, ...]] = {
     "preprocess_projection": ("clear", "cluster_cull", "bin_count", "sh_forward"),
     # Building the per-tile splat lists: prefix scans, key emit, sort, ranges.
     "tile_binning_sort": ("depth_sort", "scan_tile_offsets", "bin_emit", "radix_sort",
-                          "identify_tile_ranges", "bucket_scan"),
-    "forward_raster": ("rasterize",),
+                          "identify_tile_ranges", "bucket_scan", "higs_batches"),
+    "forward_raster": ("rasterize", "higs_raster", "higs_composite"),
     "loss": ("loss",),
     "backward_raster": ("rasterize_backward",),
     "backward_projection_sh": ("projection_backward", "sh_backward"),
@@ -47,10 +47,12 @@ class StageTimingRecorder:
     ``before_step``/``after_step`` bracket ``train_step``; disabled, every method is a no-op."""
 
     def __init__(self, *, every: int, total_iters: int,
-                 windows: tuple[tuple[int, int], ...] | None = None) -> None:
+                 windows: tuple[tuple[int, int], ...] | None = None,
+                 kernel_timing: bool = False) -> None:
         self.every = int(every)
         self.enabled = self.every > 0
         self.total_iters = int(total_iters)
+        self.kernel_timing = kernel_timing
         self.mutations = MutationTimingRecorder(enabled=self.enabled)
         # Paper-facing windows: early (pre-densify-heavy), middle, late.
         self.windows = windows or ((1, 1000), (1001, 2000), (2001, 3000))
@@ -71,7 +73,7 @@ class StageTimingRecorder:
             return
         try:
             if self._timer is None:
-                self._timer = StepTimer(pipeline.device)
+                self._timer = StepTimer(pipeline.device, kernel_timing=self.kernel_timing)
             self._timer.begin_step()
             pipeline.commands.timer = self._timer
             self._pipeline = pipeline
@@ -98,6 +100,7 @@ class StageTimingRecorder:
             self.samples.append({
                 "iter": int(step),
                 "markers_ms": markers,
+                **({"kernels_ms": timing.kernels_ms} if self.kernel_timing else {}),
                 "gpu_total_ms": round(sum(
                     v for k, v in markers.items()
                     if k not in PARENT_MARKERS and not _is_child(k)), 6),

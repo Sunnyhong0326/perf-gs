@@ -24,7 +24,7 @@ import numpy as np
 import pytest
 
 from _pipeline_testkit import TestPipeline
-from trainer.config.config import LossConfig
+from trainer.config.config import LossConfig, RasterConfig
 from trainer.data.dataset import simple_camera
 
 
@@ -72,8 +72,9 @@ def _target(h: int, w: int) -> np.ndarray:
     return np.ones((h, w, 3), dtype=np.float32)
 
 
-def _setup_pipeline(gpu_device, w: int, h: int) -> TestPipeline:
+def _setup_pipeline(gpu_device, w: int, h: int, *, higs: bool) -> TestPipeline:
     p = TestPipeline(device=gpu_device, width=w, height=h, max_splats=16,
+                     raster_config=RasterConfig(higs=higs),
                      loss_config=LossConfig(ssim_weight=0.0, alpha_weight=0.0))
     return p
 
@@ -104,9 +105,10 @@ def _loss_for(pipeline: TestPipeline, scene: dict, camera) -> float:
     return pipeline.read_loss()
 
 
-def test_gradients_finite_difference(gpu_device) -> None:
+@pytest.mark.parametrize("higs", (False, True))
+def test_gradients_finite_difference(gpu_device, higs) -> None:
     W = H = 16
-    pipeline = _setup_pipeline(gpu_device, W, H)
+    pipeline = _setup_pipeline(gpu_device, W, H, higs=higs)
     camera = simple_camera(
         width=W, height=H,
         eye=(0.0, 0.0, 0.0), target=(0.0, 0.0, 1.0), up=(0.0, 1.0, 0.0),

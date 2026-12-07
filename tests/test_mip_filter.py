@@ -8,6 +8,7 @@ Unseen/empty slots get 0; a visible gaussian gets min_depth * sqrt(0.2) / max_fo
 from __future__ import annotations
 
 import numpy as np
+import pytest
 import slangpy as spy
 
 from _pipeline_testkit import TestPipeline
@@ -101,7 +102,8 @@ def test_filter_indirect_live_count_and_dead_tail(gpu_device) -> None:
     assert np.all(primitive.filter_3d.to_numpy() == 0), "stale filters survived shrink"
 
 
-def test_mip_on_gradients_finite_difference(gpu_device) -> None:
+@pytest.mark.parametrize("higs", (False, True))
+def test_mip_on_gradients_finite_difference(gpu_device, higs) -> None:
     """Finite-difference validate the backward with Mip-Splatting ON, including
     the DIFFERENTIABLE opacity compensation (coef3d/coef2d -> scale/cov/mean).
 
@@ -120,7 +122,7 @@ def test_mip_on_gradients_finite_difference(gpu_device) -> None:
     pipeline = TestPipeline(
         device=device, width=W, height=H, max_splats=16,
         loss_config=LossConfig(ssim_weight=0.0, alpha_weight=0.0),
-        raster_config=RasterConfig(mip_enabled=True, kernel_size=0.1),
+        raster_config=RasterConfig(mip_enabled=True, kernel_size=0.1, higs=higs),
     )
     camera = simple_camera(width=W, height=H, eye=(0.0, 0.0, 0.0),
                            target=(0.0, 0.0, 1.0), up=(0.0, 1.0, 0.0),
