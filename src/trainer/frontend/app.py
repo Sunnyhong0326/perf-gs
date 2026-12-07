@@ -640,6 +640,7 @@ class TrainingApplication:
                 "renderer": "higs" if resolved.raster.higs else "tiled",
                 "higs_partition": resolved.raster.higs_partition,
                 "higs_replay_queue": resolved.raster.higs_replay_queue,
+                "higs_buffered_readback": resolved.raster.higs_buffered_readback,
                 "downsample": sceneContext.colmapScene.downsample,
                 "width": sceneContext.width,
                 "height": sceneContext.height,

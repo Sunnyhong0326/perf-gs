@@ -65,6 +65,7 @@ EXPECTED_DEFAULTS = {
     "renderer": "tiled",
     "higs_partition": False,
     "higs_replay_queue": False,
+    "higs_buffered_readback": False,
     "final_splat_fraction": 1.0,
     "z_near_cull": 0.01,
     "profile_every": 0,

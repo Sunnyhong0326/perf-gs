@@ -129,7 +129,7 @@ class TrainingPipeline:
         self._higs_status_readback = (
             device.create_buffer(size=8, usage=spy.BufferUsage.copy_destination,
                                  memory_type=spy.MemoryType.read_back, label="higs_status_readback")
-            if raster_config.higs and not viewer_only else None
+            if raster_config.higs and raster_config.higs_buffered_readback and not viewer_only else None
         )
         self.loss_config = loss_config or LossConfig()
         self.regularization_config = regularization_config or RegularizationConfig()
@@ -366,14 +366,18 @@ class TrainingPipeline:
         if self.raster_config.higs:
             hierarchy = self.buffers.raster.higs
             readback = self._higs_status_readback
-            assert hierarchy is not None and readback is not None
-            # Copy within the forward submission so validation only waits for that fence.
+            assert hierarchy is not None
             with self.commands.recording("higs_forward") as transaction:
                 with group("forward"):
                     self.record_forward(camera, contextual)
-                transaction.batch.encoder.copy_buffer(readback, 0, hierarchy.frame_status.storage, 0, 8)
-            self.runtime.wait_for_submit(self.commands.last_submit_id)
-            self._check_higs_counts(readback)
+                if readback is not None:
+                    transaction.batch.encoder.copy_buffer(readback, 0, hierarchy.frame_status.storage, 0, 8)
+            if readback is None:
+                self.read_higs_counts()
+            else:
+                # Wait for the forward submission, which already includes the status copy.
+                self.runtime.wait_for_submit(self.commands.last_submit_id)
+                self._check_higs_counts(readback)
         self.set_extinction_hardness(contextual.hardness_value)
         self.set_active_sh_degree(contextual.sh_degree)
         step = self.iteration

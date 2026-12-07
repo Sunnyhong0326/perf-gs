@@ -222,10 +222,11 @@ def test_higs_batch_overflow_is_reported_and_next_frame_recovers(gpu_device):
 
 
 @pytest.mark.parametrize("partition", [False, True])
-def test_higs_training_overflow_leaves_optimizer_and_splats_unchanged(gpu_device, partition):
+@pytest.mark.parametrize("buffered", [False, True])
+def test_higs_training_overflow_leaves_optimizer_and_splats_unchanged(gpu_device, partition, buffered):
     pipeline = TrainingPipeline(
         gpu_device, 65, 35, max_splats=8, max_sort_pairs=1,
-        raster_config=RasterConfig(higs=True, higs_partition=partition),
+        raster_config=RasterConfig(higs=True, higs_partition=partition, higs_buffered_readback=buffered),
     )
     _load(pipeline, 4)
     before = pipeline.primitives.read()

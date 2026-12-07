@@ -143,6 +143,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Try GPU partitioning and segmented sorting with --renderer higs.")
     parser.add_argument("--higs-replay-queue", action="store_true",
                         help="Try dynamic fine-tile scheduling in HiGS backward.")
+    parser.add_argument("--higs-buffered-readback", action="store_true",
+                        help="Copy HiGS capacity status as part of the forward submission.")
     parser.add_argument("--z-near-cull", type=float, default=RasterConfig.z_near_cull,
                     help="view-space depth floor for bin cull; raise for scenes "
                          "where points can land near a camera pose (e.g. 0.2)")

@@ -89,6 +89,7 @@ class RunConfig:
                 higs=higs,
                 higs_partition=higs and getattr(args, "higs_partition", False),
                 higs_replay_queue=higs and getattr(args, "higs_replay_queue", False),
+                higs_buffered_readback=higs and getattr(args, "higs_buffered_readback", False),
             ),
             loss=loss,
             regularization=RegularizationConfig(opacity_weight=args.opacity_reg,
