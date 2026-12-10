@@ -85,15 +85,22 @@ float stochasticHalf(float value, inout uint rng)
     return value < 0.0 ? -rounded : rounded;
 }
 
+float3 roundGaussianColor(float3 color, uint idx, uint step)
+{
+    uint rng = adamRoundingSeed(idx, step) ^ 0x067ED84Bu;
+    [unroll]
+    for (uint i = 0u; i < 3u; ++i)
+        color[i] = stochasticHalf(color[i], rng);
+    return color;
+}
+
 GaussianStorage storeGaussianAdam(Gaussian3D g, uint idx, uint step)
 {
     uint rng = adamRoundingSeed(idx, step) ^ 0x7B43A135u;
     [unroll]
     for (uint i = 0u; i < 3u; ++i)
-    {
         g.log_scale[i] = stochasticHalf(g.log_scale[i], rng);
-        g.sh0[i] = stochasticHalf(g.sh0[i], rng);
-    }
+    g.sh0 = roundGaussianColor(g.sh0, idx, step);
     [unroll]
     for (uint i = 0u; i < 4u; ++i)
         g.rot_quat[i] = stochasticHalf(g.rot_quat[i], rng);
@@ -106,6 +113,7 @@ typealias GaussianStorage = Gaussian3D;
 Gaussian3D loadGaussian(GaussianStorage g) { return g; }
 GaussianStorage storeGaussian(Gaussian3D g) { return g; }
 GaussianStorage storeGaussianAdam(Gaussian3D g, uint idx, uint step) { return g; }
+float3 roundGaussianColor(float3 color, uint idx, uint step) { return color; }
 #endif
 
 #if defined(ADAM_MOMENTS_BF16)

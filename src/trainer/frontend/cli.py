@@ -145,8 +145,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Try dynamic fine-tile scheduling in HiGS backward.")
     parser.add_argument("--higs-buffered-readback", action="store_true",
                         help="Copy HiGS capacity status as part of the forward submission.")
+    parser.add_argument("--higs-defer-sh", action="store_true",
+                        help="Defer zero-gradient SH Adam steps for culled HiGS groups.")
     parser.add_argument("--higs-fused-adam", action="store_true",
                         help="Fuse HiGS projection and SH gradients with Adam.")
+    parser.add_argument("--higs-cholesky", action="store_true",
+                        help="Use FP32 Cholesky factors and macro-local centers for HiGS Gaussian blending.")
     parser.add_argument("--higs-fp16-state", action="store_true",
                         help="Store HiGS rotation, scale, opacity and SH in FP16.")
     parser.add_argument("--z-near-cull", type=float, default=RasterConfig.z_near_cull,

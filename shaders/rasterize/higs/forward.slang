@@ -128,6 +128,56 @@ void higsEmitBatches(
         batches[offset + i] = uint2(macro_id, start + i * HIGS_BATCH_SIZE);
 }
 
+// This experiment keeps FP32 and leaves the binning footprint in its original form.
+BlendData higsLocalRecord(BlendData splat, uint2 origin)
+{
+#if defined(HIGS_CHOLESKY) && SPLAT_KERNEL == 0 && !defined(SPLAT_PROFILE_POWER)
+    splat.mean -= float2(origin);
+    float a = splat.conic.x, b = splat.conic.y, c = splat.conic.z;
+    float x = sqrt(a);
+    float y = b / x;
+    float z2 = c - y * y;
+    // Preserve the original quadratic when FP32 cannot resolve the second pivot.
+    splat.conic = z2 > c * 1e-6
+        ? float3(x, y, sqrt(z2))
+        : float3(-a, b, c);
+#endif
+    return splat;
+}
+
+float2 higsPixelCenter(uint2 pixel, uint2 local)
+{
+#if defined(HIGS_CHOLESKY) && SPLAT_KERNEL == 0 && !defined(SPLAT_PROFILE_POWER)
+    return float2(local) + 0.5;
+#else
+    return float2(pixel) + 0.5;
+#endif
+}
+
+float higsCoverage(GaussianPrimitive splat, float2 center)
+{
+#if defined(HIGS_CHOLESKY) && SPLAT_KERNEL == 0 && !defined(SPLAT_PROFILE_POWER)
+    if (splat.conic.x > 0.0)
+    {
+        float2 d = center - splat.mean;
+        float2 p = float2(dot(splat.conic.xy, d), splat.conic.z * d.y);
+        return splat.amplitude * exp(-0.5 * dot(p, p));
+    }
+    splat.conic.x = -splat.conic.x;
+#endif
+    return splat.coverage(center);
+}
+
+float3 higsInverseCovariance(float3 record)
+{
+#if defined(HIGS_CHOLESKY) && SPLAT_KERNEL == 0 && !defined(SPLAT_PROFILE_POWER)
+    if (record.x > 0.0)
+        return float3(record.x * record.x, record.x * record.y, dot(record.yz, record.yz));
+    record.x = -record.x;
+#endif
+    return record;
+}
+
 groupshared BlendData gs_splats[HIGS_BATCH_SIZE];
 groupshared uint gs_tile_words[HIGS_MASK_WORDS];
 groupshared uint gs_tile_live[HIGS_TILES];
@@ -231,7 +281,7 @@ void higsRasterize(
     for (uint i = lane; i < count; i += HIGS_GROUP_SIZE)
     {
         BlendData splat = blend_data[sorted_gaussian_ids[start + i]];
-        gs_splats[i] = splat;
+        gs_splats[i] = higsLocalRecord(splat, origin);
         markFineTiles(splat, i, origin, frame);
     }
     GroupMemoryBarrierWithGroupSync();
@@ -267,7 +317,7 @@ void higsRasterize(
         uint2 pixel = origin + local;
         if (any(pixel >= frame)) continue;
 
-        float2 center = float2(pixel) + 0.5;
+        float2 center = higsPixelCenter(pixel, local);
         float3 rgb = float3(0.0);
         float transmittance = 1.0;
         // Backward checks the same cutoff at the start of each mask word.
@@ -280,7 +330,7 @@ void higsRasterize(
                 uint slot = w * 32u + uint(firstbitlow(remaining));
                 remaining &= remaining - 1u;
                 GaussianPrimitive splat = GaussianPrimitive.make(gs_splats[slot]);
-                float alpha = min(splat.coverage(center), BLEND_ALPHA_MAX);
+                float alpha = min(higsCoverage(splat, center), BLEND_ALPHA_MAX);
                 if (alpha >= BLEND_ALPHA_MIN)
                 {
                     rgb += splat.color() * compositor.weight(alpha) * transmittance;
@@ -425,7 +475,7 @@ void higsBackward(
     for (uint i = lane; i < HIGS_MASK_WORDS; i += HIGS_GROUP_SIZE)
         gs_tile_words[i] = saved_masks[batch * HIGS_MASK_WORDS + i];
     for (uint i = lane; i < count; i += HIGS_GROUP_SIZE)
-        gs_splats[i] = blend_data[sorted_gaussian_ids[start + i]];
+        gs_splats[i] = higsLocalRecord(blend_data[sorted_gaussian_ids[start + i]], origin);
     GroupMemoryBarrierWithGroupSync();
 
     Compositor compositor;
@@ -457,7 +507,7 @@ void higsBackward(
             uint pixel_slot = tile_lane + p * tile_workers;
             uint2 local = localPixel(tile, pixel_slot);
             uint2 pixel = origin + local;
-            center[p] = float2(pixel) + 0.5;
+            center[p] = higsPixelCenter(pixel, local);
             visited[p] = pixel_slot < TILE_AREA && all(pixel < frame) &&
                          pixel_slot % BACKWARD_PIXEL_STRIDE == phase;
 #if STBN_ENABLED
@@ -504,8 +554,8 @@ void higsBackward(
                 remaining &= remaining - 1u;
                 GaussianPrimitive splat = GaussianPrimitive.make(gs_splats[slot]);
                 float2 raw_alpha = float2(
-                    visited[0] ? splat.coverage(center[0]) : 0.0,
-                    visited[1] ? splat.coverage(center[1]) : 0.0);
+                    visited[0] ? higsCoverage(splat, center[0]) : 0.0,
+                    visited[1] ? higsCoverage(splat, center[1]) : 0.0);
                 float2 alpha = min(raw_alpha, BLEND_ALPHA_MAX);
                 bool contributes = any(alpha >= BLEND_ALPHA_MIN);
                 if (wave_reduction ? !WaveActiveAnyTrue(contributes) : !contributes) continue;
@@ -534,9 +584,11 @@ void higsBackward(
                         float2 pixel_mean;
 #if SPLAT_KERNEL == 0 && !defined(SPLAT_PROFILE_POWER)
                         float2 delta = center[p] - splat.mean;
+                        // Convert the mean derivative back to the FP32 conic coordinates.
+                        float3 inverse_covariance = higsInverseCovariance(splat.conic);
                         float scale = alpha[p] * da;
                         pixel_mean = scale * float2(
-                            dot(splat.conic.xy, delta), dot(splat.conic.yz, delta));
+                            dot(inverse_covariance.xy, delta), dot(inverse_covariance.yz, delta));
                         conic -= scale * float3(
                             0.5 * delta.x * delta.x, delta.x * delta.y, 0.5 * delta.y * delta.y);
                         amplitude += scale / splat.amplitude;

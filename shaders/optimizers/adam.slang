@@ -56,7 +56,7 @@ float4 adam_vec4(float4 p, float4 g, inout float4 m, inout float4 v,
 }
 
 bool adamMainUpdate(inout Gaussian3D g, inout AdamState state, uint idx, AdamConfig cfg,
-    float3 g_mean, float3 g_log_scale, float4 g_rot, float g_op, float3 g_color)
+    float3 g_mean, float3 g_log_scale, float4 g_rot, float g_op, float3 g_color, bool update_color)
 {
     bool any_bad = any(isnan(g_mean)) || any(isinf(g_mean))
                 || any(isnan(g_log_scale)) || any(isinf(g_log_scale))
@@ -81,7 +81,8 @@ bool adamMainUpdate(inout Gaussian3D g, inout AdamState state, uint idx, AdamCon
     g.opacity = adam_scalar(g.opacity, g_op, s.opacity_m, s.opacity_v,
                             cfg.lr_opacity, cfg.bias_correction1, cfg.bias_correction2);
 
-    g.sh0 = adam_vec3(g.sh0, g_color, s.color_m, s.color_v,
+    if (update_color)
+        g.sh0 = adam_vec3(g.sh0, g_color, s.color_m, s.color_v,
                               cfg.lr_color, cfg.bias_correction1, cfg.bias_correction2);
 
     state = storeAdamMoments(s, adamRoundingSeed(idx, cfg.step));
@@ -141,7 +142,7 @@ void adamStep(
 
     Gaussian3D g = loadGaussian(gaussians[idx]);
     AdamState state = adam_state[idx];
-    if (!adamMainUpdate(g, state, idx, cfg, g_mean, g_log_scale, g_rot, g_op, g_color)) return;
+    if (!adamMainUpdate(g, state, idx, cfg, g_mean, g_log_scale, g_rot, g_op, g_color, true)) return;
     gaussians[idx] = storeGaussianAdam(g, idx, cfg.step);
     adam_state[idx] = state;
 

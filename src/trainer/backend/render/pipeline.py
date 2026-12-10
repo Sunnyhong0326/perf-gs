@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 
 import numpy as np
@@ -223,7 +223,10 @@ class TrainingPipeline:
         self.optimizer = AdamOptimizer(
             commands, kernels, primitive=b.primitive, adam=b.adam, gradients=b.gradients,
             sh=b.sh, cluster_visible=visible, capacity=capacity,
-            width=self.width, height=self.height, fused=self.raster_config.higs_fused_adam)
+            width=self.width, height=self.height, fused=self.raster_config.higs_fused_adam,
+            defer_sh=self.raster_config.higs_defer_sh, rasterizer=self.rasterizer)
+        if self.raster_config.higs_defer_sh:
+            self.primitives.before_read = self.optimizer.flush_sh
         self.densify_stats = DensifyStatistics(
             commands, kernels, primitive=b.primitive, resources=b.densification,
             gradients=b.gradients, cluster_visible=visible, capacity=capacity,
@@ -307,6 +310,7 @@ class TrainingPipeline:
                       rot_quats: np.ndarray, opacities: np.ndarray,
                       color_logits: np.ndarray, opacity_logits: np.ndarray | None = None) -> None:
         """Upload primitives without touching optimizer state (valid on the viewer)."""
+        self.flush_deferred_sh()
         records = gaussian_records(
             self.primitives.dtype, means=means, log_scales=log_scales,
             rot_quats=rot_quats, opacities=opacities, color_logits=color_logits)
@@ -330,8 +334,15 @@ class TrainingPipeline:
         """Refresh the reflection module after ``device.reload_all_programs()``."""
         self.shared_data_module = _module_for_reflection(self.device, self.slang_session)
 
-    def record_forward(self, camera: Camera, contextual: IterationContextualVariables) -> None:
-        self.rasterizer.record(camera, contextual)
+    def flush_deferred_sh(self) -> None:
+        if self.optimizer is not None:
+            self.optimizer.flush_sh()
+
+    def record_forward(self, camera: Camera, contextual: IterationContextualVariables,
+                       before_sh: Callable[[], None] | None = None) -> None:
+        if before_sh is None:
+            self.flush_deferred_sh()
+        self.rasterizer.record(camera, contextual, before_sh)
 
     def record_loss(self, contextual: IterationContextualVariables, *,
                     rendered: spy.Texture | None = None) -> None:
@@ -367,9 +378,13 @@ class TrainingPipeline:
             hierarchy = self.buffers.raster.higs
             readback = self._higs_status_readback
             assert hierarchy is not None
+            self.optimizer.begin_sh_step()
             with self.commands.recording("higs_forward") as transaction:
                 with group("forward"):
-                    self.record_forward(camera, contextual)
+                    before_sh = None
+                    if self.raster_config.higs_defer_sh:
+                        before_sh = lambda: self.optimizer.prepare_sh(lrs, contextual.sh_degree)
+                    self.record_forward(camera, contextual, before_sh)
                 if readback is not None:
                     transaction.batch.encoder.copy_buffer(readback, 0, hierarchy.frame_status.storage, 0, 8)
             if readback is None:

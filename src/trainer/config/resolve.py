@@ -42,6 +42,7 @@ def shader_specialization(args: argparse.Namespace) -> ShaderSpecialization:
         stbn_staged_fraction=(max(staged, fraction) if enabled and staged else 0.0),
         adam_bf16=args.adam_moments == "bf16",
         higs_fp16_state=getattr(args, "higs_fp16_state", False) and getattr(args, "renderer", "tiled") == "higs",
+        higs_cholesky=getattr(args, "higs_cholesky", False) and getattr(args, "renderer", "tiled") == "higs",
         splat_kernel=SplatKernel(args.splat_kernel),
         splat_profile_power=float(args.splat_profile_power),
         splat_profile_onset=float(args.splat_profile_onset),
@@ -78,6 +79,8 @@ class RunConfig:
         if higs and args.final_splat_fraction < 1 and mode != DensificationMode.NONE:
             print("[renderer] Using tiled rendering for image-removal pruning.")
             higs = False
+        if getattr(args, "higs_defer_sh", False) and not (higs and getattr(args, "higs_fused_adam", False)):
+            raise ValueError("--higs-defer-sh requires the HiGS renderer and --higs-fused-adam")
         return cls(
             densify_mode=mode,
             schedule=schedule,
@@ -92,6 +95,7 @@ class RunConfig:
                 higs_replay_queue=higs and getattr(args, "higs_replay_queue", False),
                 higs_buffered_readback=higs and getattr(args, "higs_buffered_readback", False),
                 higs_fused_adam=higs and getattr(args, "higs_fused_adam", False),
+                higs_defer_sh=getattr(args, "higs_defer_sh", False),
             ),
             loss=loss,
             regularization=RegularizationConfig(opacity_weight=args.opacity_reg,

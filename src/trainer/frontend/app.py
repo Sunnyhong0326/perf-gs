@@ -1039,6 +1039,9 @@ class TrainingLoop:
         events = context.events
         pipeline = self.runtime.pipeline
 
+        if events.densify or events.morton:
+            pipeline.flush_deferred_sh()
+
         if events.densify:
             outcome = self.runtime.densifier.run(
                 context.step_number, events, self.gaussian_count)

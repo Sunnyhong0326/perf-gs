@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 
 from trainer.backend.compute.gpu import CommandRecorder
@@ -45,6 +47,7 @@ class PrimitiveIO:
         self.storage = storage
         self.capacity = capacity
         self.sh = sh
+        self.before_read: Callable[[], None] | None = None
 
     @property
     def dtype(self) -> np.dtype:
@@ -68,6 +71,8 @@ class PrimitiveIO:
 
     def read(self) -> np.ndarray:
         """The live primitives as layout-dtype records."""
+        if self.before_read is not None:
+            self.before_read()
         raw = self.storage.values.to_numpy()
         return np.frombuffer(raw, dtype=self.dtype)[:self.count()].copy()
 
@@ -88,6 +93,8 @@ class PrimitiveIO:
 
     def read_features_rest(self, n: int) -> np.ndarray:
         """``(n, rest_floats)`` SH rest coefficients of the first n slots."""
+        if self.before_read is not None:
+            self.before_read()
         packed = np.frombuffer(self.sh.features_rest.to_numpy(),
                                dtype=np.uint32)[:n * self.sh.feat_uints]
         return unpack_features_rest(packed, n, self.sh.rest_floats)

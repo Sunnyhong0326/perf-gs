@@ -540,6 +540,7 @@ class Viewer:
             return train_pipeline.primitives.count()
 
     def update_gaussians(self, train_pipeline: TrainingPipeline):
+        train_pipeline.flush_deferred_sh()
         count = self.live_splat_count(train_pipeline)
         # Densify keeps the count on the GPU, so this snapshot read is the panel's live source.
         self.state.publish_training(gaussians=count)

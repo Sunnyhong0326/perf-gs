@@ -26,6 +26,7 @@ class RasterConfig:
     higs_replay_queue: bool = False
     higs_buffered_readback: bool = False
     higs_fused_adam: bool = False
+    higs_defer_sh: bool = False
 
 
 @dataclass(frozen=True)
@@ -157,6 +158,7 @@ class ShaderSpecialization:
     stbn_staged_fraction: float = 0.0
     adam_bf16: bool = False
     higs_fp16_state: bool = False
+    higs_cholesky: bool = False
     splat_kernel: SplatKernel = SplatKernel.GAUSSIAN
     splat_profile_power: float = 1.0
     splat_profile_onset: float = 0.0

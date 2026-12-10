@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 import slangpy as spy
 
@@ -123,7 +125,8 @@ class Rasterizer(ComputePass):
         data[34:36] = COS4_SRGB_EXPONENT * self.natural_vignetting, 0.0
         self.camera_buffer.copy_from_numpy(np.ascontiguousarray(data.view(np.uint8)))
 
-    def record(self, camera: Camera, contextual: IterationContextualVariables) -> None:
+    def record(self, camera: Camera, contextual: IterationContextualVariables,
+               before_sh: Callable[[], None] | None = None) -> None:
         self.upload_camera(camera)
         k, r = self._k, self.raster
         primitive, config = self._primitive, self.config
@@ -182,6 +185,8 @@ class Rasterizer(ComputePass):
                 bin_tile_size=self._bin_tile_size,
                 max_splats=capacity)
 
+        if before_sh is not None:
+            before_sh()
         if self._sh is not None:
             with self._marker_group("sh_forward"):
                 self._dispatch(k.sh_forward, "sh_forward",

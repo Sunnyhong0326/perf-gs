@@ -27,6 +27,8 @@ void higsFusedAdam(
     StructuredBuffer<uint> rest_input,
     RWStructuredBuffer<uint> features_rest,
     RWStructuredBuffer<uint> adam_rest,
+    RWStructuredBuffer<uint> sh_group_state,
+    uniform uint defer_sh,
     uniform AdamConfig cfg,
     uniform float pixels_per_step,
     uniform float lr_rest,
@@ -42,6 +44,13 @@ void higsFusedAdam(
     uint n = num_gaussians_counter[0];
     if (gid >= n || gid >= max_splats || cluster_visible[gid / CLUSTER_SIZE] == 0u) return;
 
+    uint sh_group = 2u * (gid / 32u);
+    bool update_sh = true;
+    if (defer_sh != 0u)
+    {
+        update_sh = sh_group_state[sh_group + 1u] != 0u;
+        if (update_sh && gid % 32u == 0u) sh_group_state[sh_group] = cfg.step;
+    }
     Gaussian3D g = loadGaussian(gaussians[gid]);
     vector<fixed_t, 3> mean = 0, scale = 0;
     vector<fixed_t, 4> rotation = 0;
@@ -67,7 +76,7 @@ void higsFusedAdam(
     // Form SH's view-direction gradient from the pre-Adam Gaussian.
     float3 rgb = float3(fromFixed(grad_color_r[gid]), fromFixed(grad_color_g[gid]), fromFixed(grad_color_b[gid]));
     float inv_pixels = 1.0 / max(pixels_per_step, 1.0);
-    if (rest_floats != 0u)
+    if (update_sh && rest_floats != 0u)
     {
         bool has_color = any(rgb != 0.0);
         SHGradient sh;
@@ -107,7 +116,7 @@ void higsFusedAdam(
         (float3(mean) * FIXED_INV_SCALE) * inv_pixels,
         (float3(scale) * FIXED_INV_SCALE) * inv_pixels,
         (float4(rotation) * FIXED_INV_SCALE) * inv_pixels,
-        fromFixed(opacity) * inv_pixels, rgb * inv_pixels)) return;
+        fromFixed(opacity) * inv_pixels, rgb * inv_pixels, update_sh)) return;
     gaussians[gid] = storeGaussianAdam(g, gid, cfg.step);
     adam_state[gid] = state;
     grad_opacity[gid] = fixed_t(0);

@@ -31,6 +31,8 @@ def shader_defines(spec: ShaderSpecialization) -> dict[str, str] | None:
         defines["STBN_ENABLED"] = "1"
     if spec.stbn_staged_fraction > 0.0:
         defines["STBN_MAX_TILE_PIXELS"] = f"{pixels_per_tile(spec.stbn_staged_fraction)}u"
+    if spec.higs_cholesky:
+        defines["HIGS_CHOLESKY"] = "1"
     if spec.higs_fp16_state:
         defines["HIGS_FP16_STATE"] = "1"
     if spec.adam_bf16:
