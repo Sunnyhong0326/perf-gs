@@ -55,6 +55,39 @@ float4 adam_vec4(float4 p, float4 g, inout float4 m, inout float4 v,
     );
 }
 
+bool adamMainUpdate(inout Gaussian3D g, inout AdamState state, uint idx, AdamConfig cfg,
+    float3 g_mean, float3 g_log_scale, float4 g_rot, float g_op, float3 g_color)
+{
+    bool any_bad = any(isnan(g_mean)) || any(isinf(g_mean))
+                || any(isnan(g_log_scale)) || any(isinf(g_log_scale))
+                || any(isnan(g_rot)) || any(isinf(g_rot))
+                || isnan(g_op) || isinf(g_op)
+                || any(isnan(g_color)) || any(isinf(g_color));
+    if (any_bad) return false;
+
+    AdamMoments s = loadAdamMoments(state);
+
+    g.mean = adam_vec3(g.mean, g_mean, s.mean_m, s.mean_v,
+                       cfg.lr_mean, cfg.bias_correction1, cfg.bias_correction2);
+
+    g.log_scale = adam_vec3(g.log_scale, g_log_scale, s.log_scale_m, s.log_scale_v,
+                            cfg.lr_scale, cfg.bias_correction1, cfg.bias_correction2);
+
+    g.rot_quat = adam_vec4(g.rot_quat, g_rot, s.rot_m, s.rot_v,
+                           cfg.lr_rot, cfg.bias_correction1, cfg.bias_correction2);
+
+    normalizeGaussian3D(g);
+
+    g.opacity = adam_scalar(g.opacity, g_op, s.opacity_m, s.opacity_v,
+                            cfg.lr_opacity, cfg.bias_correction1, cfg.bias_correction2);
+
+    g.sh0 = adam_vec3(g.sh0, g_color, s.color_m, s.color_v,
+                              cfg.lr_color, cfg.bias_correction1, cfg.bias_correction2);
+
+    state = storeAdamMoments(s, adamRoundingSeed(idx, cfg.step));
+    return true;
+}
+
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void adamStep(
@@ -106,35 +139,11 @@ void adamStep(
         fromFixed(grad_color_r[idx]), fromFixed(grad_color_g[idx]), fromFixed(grad_color_b[idx])
     ) * inv_pixels;
 
-    bool any_bad = any(isnan(g_mean)) || any(isinf(g_mean))
-                || any(isnan(g_log_scale)) || any(isinf(g_log_scale))
-                || any(isnan(g_rot)) || any(isinf(g_rot))
-                || isnan(g_op) || isinf(g_op)
-                || any(isnan(g_color)) || any(isinf(g_color));
-    if (any_bad) return;
-
     Gaussian3D g = gaussians[idx];
-    AdamMoments s = loadAdamMoments(adam_state[idx]);
-
-    g.mean = adam_vec3(g.mean, g_mean, s.mean_m, s.mean_v,
-                       cfg.lr_mean, cfg.bias_correction1, cfg.bias_correction2);
-
-    g.log_scale = adam_vec3(g.log_scale, g_log_scale, s.log_scale_m, s.log_scale_v,
-                            cfg.lr_scale, cfg.bias_correction1, cfg.bias_correction2);
-
-    g.rot_quat = adam_vec4(g.rot_quat, g_rot, s.rot_m, s.rot_v,
-                           cfg.lr_rot, cfg.bias_correction1, cfg.bias_correction2);
-
-    normalizeGaussian3D(g);
-
-    g.opacity = adam_scalar(g.opacity, g_op, s.opacity_m, s.opacity_v,
-                            cfg.lr_opacity, cfg.bias_correction1, cfg.bias_correction2);
-
-    g.sh0 = adam_vec3(g.sh0, g_color, s.color_m, s.color_v,
-                              cfg.lr_color, cfg.bias_correction1, cfg.bias_correction2);
-
+    AdamState state = adam_state[idx];
+    if (!adamMainUpdate(g, state, idx, cfg, g_mean, g_log_scale, g_rot, g_op, g_color)) return;
     gaussians[idx] = g;
-    adam_state[idx] = storeAdamMoments(s, adamRoundingSeed(idx, cfg.step));
+    adam_state[idx] = state;
 
     grad_mean_x[idx] = fixed_t(0); grad_mean_y[idx] = fixed_t(0); grad_mean_z[idx] = fixed_t(0);
     grad_log_scale_x[idx] = fixed_t(0); grad_log_scale_y[idx] = fixed_t(0); grad_log_scale_z[idx] = fixed_t(0);
@@ -148,6 +157,29 @@ void adamStep(
 
 // Guards only a literal zero: SH-rest v is ~1e-12 (g ~ 1e-6), so a larger floor would crush the step.
 static const float SH_V_FLOOR = 1e-15;
+
+uint adamRestUpdate(uint features, uint gradient, RWStructuredBuffer<uint> adam_rest,
+    uint idx, uint u, uint active, uint max_splats, float inv_pixels,
+    float lr_rest, float bias_correction1, float bias_correction2, inout uint rng)
+{
+    float2 g_pair = unpackHalf2x(gradient);
+    float2 p_pair = unpackHalf2x(features);
+    float p_out[2] = { p_pair.x, p_pair.y };
+    [unroll]
+    for (uint lane = 0u; lane < 2u; ++lane)
+    {
+        uint s = u * 2u + lane;
+        if (s >= active) break;
+        float g = ((lane == 0u) ? g_pair.x : g_pair.y) * inv_pixels;
+        if (isnan(g) || isinf(g)) continue;
+        float2 mv = loadRestMoments(adam_rest, s, idx, max_splats);
+        float m = mv.x;
+        float v = mv.y;
+        p_out[lane] = adam_scalar((lane == 0u) ? p_pair.x : p_pair.y, g, m, v, lr_rest, bias_correction1, bias_correction2);
+        storeRestMoments(adam_rest, s, idx, max_splats, float2(m, max(v, SH_V_FLOOR)), rng);
+    }
+    return packHalf2x(p_out[0], p_out[1]);
+}
 
 [shader("compute")]
 [numthreads(256, 1, 1)]
@@ -179,23 +211,9 @@ void adamStepRest(
 
     for (uint u = 0u; u < fu; ++u)
     {
-        float2 g_pair = unpackHalf2x(features_rest_grad[pbase + u]);
-        float2 p_pair = unpackHalf2x(features_rest[pbase + u]);
-        float p_out[2] = { p_pair.x, p_pair.y };
-        [unroll]
-        for (uint lane = 0u; lane < 2u; ++lane)
-        {
-            uint s = u * 2u + lane;
-            if (s >= active) break;
-            float g = ((lane == 0u) ? g_pair.x : g_pair.y) * inv_pixels;
-            if (isnan(g) || isinf(g)) continue;
-            float2 mv = loadRestMoments(adam_rest, s, idx, max_splats);
-            float m = mv.x;
-            float v = mv.y;
-            p_out[lane] = adam_scalar((lane == 0u) ? p_pair.x : p_pair.y, g, m, v, lr_rest, bias_correction1, bias_correction2);
-            storeRestMoments(adam_rest, s, idx, max_splats, float2(m, max(v, SH_V_FLOOR)), rng);
-        }
-        features_rest[pbase + u] = packHalf2x(p_out[0], p_out[1]);
+        features_rest[pbase + u] = adamRestUpdate(features_rest[pbase + u],
+            features_rest_grad[pbase + u], adam_rest, idx, u, active, max_splats,
+            inv_pixels, lr_rest, bias_correction1, bias_correction2, rng);
     }
 }
 

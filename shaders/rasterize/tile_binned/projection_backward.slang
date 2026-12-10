@@ -10,6 +10,44 @@
 
 #include "common/execution.slang"
 
+struct ProjectionGradient
+{
+    float3 mean;
+    float3 log_scale;
+    float4 rotation;
+    float opacity;
+};
+
+ProjectionGradient higsProjectionGradient(Gaussian3D g, CameraData camera, float f3d,
+    float kernel_size, uint mip_enabled, float2 grad_mean2d, float3 grad_conic, fixed_t seed_amplitude)
+{
+    GaussianModel model;
+    model.mean = g.mean;
+    model.log_scale = g.log_scale;
+    model.rot_quat = g.rot_quat;
+    var dp_model = diffPair(model);
+
+    // Rebuild bin_count's cov2d and Mip compensation, then chain the record seeds back to them.
+    float2 mean_2d; float3 cov2d; float depth_vs, cov2d_det, comp;
+    model.projectInto(camera, f3d, kernel_size, mip_enabled,
+                      mean_2d, cov2d, depth_vs, cov2d_det, comp);
+    var dp_cov2d = diffPair(cov2d);
+    bwd_diff(conicFromCov)(dp_cov2d, grad_conic);
+    var dp_logit = diffPair(g.opacity);
+    var dp_comp = diffPair(comp);
+    if (seed_amplitude != fixed_t(0))
+    {
+        bwd_diff(splatAmplitude)(dp_logit, dp_comp, fromFixed(seed_amplitude));
+    }
+
+    // Depth/det seeds are 0; the projectModel wrapper exists because interface methods aren't bwd_diff-able.
+    bwd_diff(projectModel<GaussianModel>)(
+        dp_model, camera, f3d, kernel_size, mip_enabled,
+        grad_mean2d, dp_cov2d.d, 0.0, 0.0, dp_comp.d);
+
+    return {dp_model.d.mean, dp_model.d.log_scale, dp_model.d.rot_quat, dp_logit.d};
+}
+
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void projectionBackward(
@@ -75,42 +113,20 @@ void projectionBackward(
 
     Gaussian3D g = gaussians[gid];
 
-    GaussianModel model;
-    model.mean = g.mean;
-    model.log_scale = g.log_scale;
-    model.rot_quat = g.rot_quat;
-    var dp_model = diffPair(model);
-
-    float f3d = (mip_enabled != 0u) ? filter_3D[gid] : 0.0;
-
-    // Rebuild bin_count's cov2d and Mip compensation, then chain the record seeds back to them.
-    float2 mean_2d; float3 cov2d; float depth_vs, cov2d_det, comp;
-    model.projectInto(camera[0], f3d, kernel_size, mip_enabled,
-                      mean_2d, cov2d, depth_vs, cov2d_det, comp);
-    var dp_cov2d = diffPair(cov2d);
-    bwd_diff(conicFromCov)(dp_cov2d, grad_conic);
-    var dp_logit = diffPair(g.opacity);
-    var dp_comp = diffPair(comp);
-    if (seed_amplitude != fixed_t(0))
-    {
-        bwd_diff(splatAmplitude)(dp_logit, dp_comp, fromFixed(seed_amplitude));
-        grad_opacity[gid] += toFixed(dp_logit.d);
-    }
-
-    // Depth/det seeds are 0; the projectModel wrapper exists because interface methods aren't bwd_diff-able.
-    bwd_diff(projectModel<GaussianModel>)(
-        dp_model, camera[0], f3d, kernel_size, mip_enabled,
-        grad_mean2d, dp_cov2d.d, 0.0, 0.0, dp_comp.d);
+    ProjectionGradient grad = higsProjectionGradient(g, camera[0],
+        mip_enabled != 0u ? filter_3D[gid] : 0.0, kernel_size, mip_enabled,
+        grad_mean2d, grad_conic, seed_amplitude);
+    if (seed_amplitude != fixed_t(0)) grad_opacity[gid] += toFixed(grad.opacity);
 
     // Sole writer, so a plain store; later regularization/Adam dispatches InterlockedAdd on top.
-    grad_mean_x[gid] = toFixed(dp_model.d.mean.x);
-    grad_mean_y[gid] = toFixed(dp_model.d.mean.y);
-    grad_mean_z[gid] = toFixed(dp_model.d.mean.z);
-    grad_log_scale_x[gid] = toFixed(dp_model.d.log_scale.x);
-    grad_log_scale_y[gid] = toFixed(dp_model.d.log_scale.y);
-    grad_log_scale_z[gid] = toFixed(dp_model.d.log_scale.z);
-    grad_rot_w[gid] = toFixed(dp_model.d.rot_quat.x);
-    grad_rot_x[gid] = toFixed(dp_model.d.rot_quat.y);
-    grad_rot_y[gid] = toFixed(dp_model.d.rot_quat.z);
-    grad_rot_z[gid] = toFixed(dp_model.d.rot_quat.w);
+    grad_mean_x[gid] = toFixed(grad.mean.x);
+    grad_mean_y[gid] = toFixed(grad.mean.y);
+    grad_mean_z[gid] = toFixed(grad.mean.z);
+    grad_log_scale_x[gid] = toFixed(grad.log_scale.x);
+    grad_log_scale_y[gid] = toFixed(grad.log_scale.y);
+    grad_log_scale_z[gid] = toFixed(grad.log_scale.z);
+    grad_rot_w[gid] = toFixed(grad.rotation.x);
+    grad_rot_x[gid] = toFixed(grad.rotation.y);
+    grad_rot_y[gid] = toFixed(grad.rotation.z);
+    grad_rot_z[gid] = toFixed(grad.rotation.w);
 }

@@ -25,6 +25,7 @@ class RasterConfig:
     higs_partition: bool = False
     higs_replay_queue: bool = False
     higs_buffered_readback: bool = False
+    higs_fused_adam: bool = False
 
 
 @dataclass(frozen=True)

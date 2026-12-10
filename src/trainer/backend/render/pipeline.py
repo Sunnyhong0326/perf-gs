@@ -223,7 +223,7 @@ class TrainingPipeline:
         self.optimizer = AdamOptimizer(
             commands, kernels, primitive=b.primitive, adam=b.adam, gradients=b.gradients,
             sh=b.sh, cluster_visible=visible, capacity=capacity,
-            width=self.width, height=self.height)
+            width=self.width, height=self.height, fused=self.raster_config.higs_fused_adam)
         self.densify_stats = DensifyStatistics(
             commands, kernels, primitive=b.primitive, resources=b.densification,
             gradients=b.gradients, cluster_visible=visible, capacity=capacity,
@@ -340,8 +340,8 @@ class TrainingPipeline:
                          target=self.targets.active,
                          stbn_kwargs=self._stbn_kwargs(contextual))
 
-    def record_backward(self, contextual: IterationContextualVariables) -> None:
-        self.backward.record(contextual, self._stbn_kwargs(contextual))
+    def record_backward(self, contextual: IterationContextualVariables, *, blend_only: bool = False) -> None:
+        self.backward.record(contextual, self._stbn_kwargs(contextual), blend_only=blend_only)
         variables = contextual.densification_variables
         if variables is not None and variables.structure_tensor_texture is not None:
             structure = variables.structure_tensor_texture
@@ -395,11 +395,17 @@ class TrainingPipeline:
             with group("backward"):
                 if slot is not None:
                     ppisp.record_backward(output, gradient, slot)
-                self.record_backward(contextual)
-            with group("regularization"):
-                self.regularizer.record()
+                fused = self.raster_config.higs and self.raster_config.higs_fused_adam
+                self.record_backward(contextual, blend_only=fused)
+            if not fused:
+                with group("regularization"):
+                    self.regularizer.record()
             with group("adam"):
-                self.optimizer.record(lrs, contextual.sh_degree)
+                if fused:
+                    self.optimizer.record_fused(lrs, contextual.sh_degree, self.rasterizer.camera_buffer,
+                                                self.raster_config, self.regularization_config)
+                else:
+                    self.optimizer.record(lrs, contextual.sh_degree)
                 if slot is not None:
                     ppisp.record_step(slot, step, update=lrs.color != 0.0)
 

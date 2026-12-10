@@ -89,7 +89,8 @@ class RasterBackward(ComputePass):
         variables = contextual.densification_variables
         return variables is None or variables.track_screen_grad or not self.per_splat
 
-    def record(self, contextual: IterationContextualVariables, stbn_kwargs: dict) -> None:
+    def record(self, contextual: IterationContextualVariables, stbn_kwargs: dict,
+               *, blend_only: bool = False) -> None:
         variables = contextual.densification_variables
         track_blend_weight = variables is not None and variables.track_blend_weight
         if track_blend_weight and not self.per_splat:
@@ -108,11 +109,12 @@ class RasterBackward(ComputePass):
                     self._record_higs(backward_stbn, tracking, hardness)
                 else:
                     self._record_blend(stbn_kwargs, backward_stbn, tracking, hardness)
-                with self._marker_group("projection_backward"):
-                    self._record_projection()
+                if not blend_only:
+                    with self._marker_group("projection_backward"):
+                        self._record_projection()
             else:
                 self._record_per_pixel()
-        if self._sh is not None:
+        if self._sh is not None and not blend_only:
             with self._marker_group("sh_backward"):
                 self._record_sh(contextual.sh_degree)
 

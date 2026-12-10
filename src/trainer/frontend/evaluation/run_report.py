@@ -367,6 +367,7 @@ def build_report(
             "higs_partition": pipeline.raster_config.higs_partition,
             "higs_replay_queue": pipeline.raster_config.higs_replay_queue,
             "higs_buffered_readback": pipeline.raster_config.higs_buffered_readback,
+            "higs_fused_adam": pipeline.raster_config.higs_fused_adam,
             "densify_mode": str(getattr(args, "densify_mode", "")),
             "mip_splatting": bool(args.mip_splatting),
             "seed": int(args.seed),
