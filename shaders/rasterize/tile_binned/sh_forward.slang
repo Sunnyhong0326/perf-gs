@@ -12,7 +12,7 @@
 [numthreads(256, 1, 1)]
 void shForward(
     uint3 dtid: SV_DispatchThreadID,
-    StructuredBuffer<Gaussian3D> gaussians,
+    StructuredBuffer<GaussianStorage> gaussians,
     StructuredBuffer<uint> num_gaussians_counter,
     StructuredBuffer<CameraData> camera,
     StructuredBuffer<uint> features_rest,
@@ -28,7 +28,7 @@ void shForward(
     if (gid >= num_gaussians_counter[0]) return;
     if (tile_count_per_gaussian[gid] == 0u) return;
 
-    Gaussian3D g = gaussians[gid];
+    Gaussian3D g = loadGaussian(gaussians[gid]);
     float3 cam_center = cameraCenterWorld(camera[0].view_matrix);
 
     uint active_coeffs = (active_sh_degree + 1u) * (active_sh_degree + 1u) - 1u;

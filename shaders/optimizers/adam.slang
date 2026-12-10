@@ -92,7 +92,7 @@ bool adamMainUpdate(inout Gaussian3D g, inout AdamState state, uint idx, AdamCon
 [numthreads(256, 1, 1)]
 void adamStep(
     uint3 dtid: SV_DispatchThreadID,
-    RWStructuredBuffer<Gaussian3D> gaussians,
+    RWStructuredBuffer<GaussianStorage> gaussians,
     RWStructuredBuffer<AdamState> adam_state,
     StructuredBuffer<uint> num_gaussians_counter,
     RWStructuredBuffer<fixed_t> grad_mean_x,
@@ -139,10 +139,10 @@ void adamStep(
         fromFixed(grad_color_r[idx]), fromFixed(grad_color_g[idx]), fromFixed(grad_color_b[idx])
     ) * inv_pixels;
 
-    Gaussian3D g = gaussians[idx];
+    Gaussian3D g = loadGaussian(gaussians[idx]);
     AdamState state = adam_state[idx];
     if (!adamMainUpdate(g, state, idx, cfg, g_mean, g_log_scale, g_rot, g_op, g_color)) return;
-    gaussians[idx] = g;
+    gaussians[idx] = storeGaussianAdam(g, idx, cfg.step);
     adam_state[idx] = state;
 
     grad_mean_x[idx] = fixed_t(0); grad_mean_y[idx] = fixed_t(0); grad_mean_z[idx] = fixed_t(0);
@@ -178,6 +178,10 @@ uint adamRestUpdate(uint features, uint gradient, RWStructuredBuffer<uint> adam_
         p_out[lane] = adam_scalar((lane == 0u) ? p_pair.x : p_pair.y, g, m, v, lr_rest, bias_correction1, bias_correction2);
         storeRestMoments(adam_rest, s, idx, max_splats, float2(m, max(v, SH_V_FLOOR)), rng);
     }
+#if defined(HIGS_FP16_STATE)
+    p_out[0] = stochasticHalf(p_out[0], rng);
+    p_out[1] = stochasticHalf(p_out[1], rng);
+#endif
     return packHalf2x(p_out[0], p_out[1]);
 }
 

@@ -60,7 +60,7 @@ uint higsPackSHGradient(in SHGradient grad, uint u, uint rest_floats)
 [numthreads(256, 1, 1)]
 void shBackward(
     uint3 dtid: SV_DispatchThreadID,
-    StructuredBuffer<Gaussian3D> gaussians,
+    StructuredBuffer<GaussianStorage> gaussians,
     StructuredBuffer<uint> num_gaussians_counter,
     StructuredBuffer<CameraData> camera,
     StructuredBuffer<uint> features_rest,
@@ -84,7 +84,7 @@ void shBackward(
     // Culled clusters get no grad_color and the rest-Adam skips them too, so stale grads stay unread.
     if (cluster_visible[gid / CLUSTER_SIZE] == 0u) return;
 
-    Gaussian3D g = gaussians[gid];
+    Gaussian3D g = loadGaussian(gaussians[gid]);
     float3 cam = cameraCenterWorld(camera[0].view_matrix);
     int deg = int(active_sh_degree);
 

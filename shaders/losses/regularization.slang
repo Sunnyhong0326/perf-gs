@@ -11,7 +11,7 @@
 [numthreads(256, 1, 1)]
 void addRegularization(
     uint3 dtid: SV_DispatchThreadID,
-    StructuredBuffer<Gaussian3D> gaussians,
+    StructuredBuffer<GaussianStorage> gaussians,
     StructuredBuffer<uint> num_gaussians_counter,
     RWStructuredBuffer<fixed_t> grad_opacity,
     RWStructuredBuffer<fixed_t> grad_log_scale_x,
@@ -28,7 +28,7 @@ void addRegularization(
 
     float inv_n = 1.0 / float(max(n, 1u));
 
-    Gaussian3D g = gaussians[i];
+    Gaussian3D g = loadGaussian(gaussians[i]);
 
     if (w_opacity > 0.0)
     {

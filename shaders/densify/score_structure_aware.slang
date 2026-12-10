@@ -69,7 +69,7 @@ float _principal_eigenvalue(float3 s)
 [numthreads(256, 1, 1)]
 void scoreStructureAware(
     uint3 dtid: SV_DispatchThreadID,
-    StructuredBuffer<Gaussian3D> gaussians,
+    StructuredBuffer<GaussianStorage> gaussians,
     StructuredBuffer<uint> num_gaussians_counter,
     StructuredBuffer<CameraData> camera,
     Texture2D<float4> structure_tensor,
@@ -91,7 +91,7 @@ void scoreStructureAware(
 
     if (tile_count_per_gaussian[gaussian_idx] == 0u) return;
 
-    Gaussian3D g = gaussians[gaussian_idx];
+    Gaussian3D g = loadGaussian(gaussians[gaussian_idx]);
     if (1.0 / (1.0 + exp(-g.opacity)) <= opacity_threshold) return;
 
     CameraData cam = camera[0];

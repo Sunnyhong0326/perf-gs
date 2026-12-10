@@ -47,6 +47,67 @@ struct AdamMoments
 
 #include "../../common/adam_precision.slang"
 
+#if defined(HIGS_FP16_STATE)
+struct PackedGaussian3D
+{
+    float3 mean;
+    half3 log_scale;
+    half4 rot_quat;
+    half opacity;
+    half3 sh0;
+};
+
+typealias GaussianStorage = PackedGaussian3D;
+
+Gaussian3D loadGaussian(GaussianStorage p)
+{
+    return {p.mean, float3(p.log_scale), float4(p.rot_quat), float(p.opacity), float3(p.sh0)};
+}
+
+GaussianStorage storeGaussian(Gaussian3D g)
+{
+    return {g.mean, half3(g.log_scale), half4(g.rot_quat), half(g.opacity), half3(g.sh0)};
+}
+
+float stochasticHalf(float value, inout uint rng)
+{
+    float magnitude = min(abs(value), 65504.0);
+    uint near_bits = f32tof16(magnitude);
+    float near_value = f16tof32(near_bits);
+    if (magnitude == near_value) return value < 0.0 ? -near_value : near_value;
+
+    uint low_bits = near_value > magnitude ? near_bits - 1u : near_bits;
+    float low = f16tof32(low_bits);
+    float high = f16tof32(low_bits + 1u);
+    float probability = (magnitude - low) / (high - low);
+    float noise = float(nextRoundingNoise(rng) >> 8u) * (1.0 / 16777216.0);
+    float rounded = noise < probability ? high : low;
+    return value < 0.0 ? -rounded : rounded;
+}
+
+GaussianStorage storeGaussianAdam(Gaussian3D g, uint idx, uint step)
+{
+    uint rng = adamRoundingSeed(idx, step) ^ 0x7B43A135u;
+    [unroll]
+    for (uint i = 0u; i < 3u; ++i)
+    {
+        g.log_scale[i] = stochasticHalf(g.log_scale[i], rng);
+        g.sh0[i] = stochasticHalf(g.sh0[i], rng);
+    }
+    [unroll]
+    for (uint i = 0u; i < 4u; ++i)
+        g.rot_quat[i] = stochasticHalf(g.rot_quat[i], rng);
+    g.opacity = stochasticHalf(g.opacity, rng);
+    return storeGaussian(g);
+}
+#else
+typealias GaussianStorage = Gaussian3D;
+
+Gaussian3D loadGaussian(GaussianStorage g) { return g; }
+GaussianStorage storeGaussian(Gaussian3D g) { return g; }
+GaussianStorage storeGaussianAdam(Gaussian3D g, uint idx, uint step) { return g; }
+#endif
+
 #if defined(ADAM_MOMENTS_BF16)
 struct AdamState
 {

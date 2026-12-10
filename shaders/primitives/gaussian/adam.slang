@@ -10,7 +10,7 @@
 [numthreads(256, 1, 1)]
 void adamStep(
     uint3 dtid: SV_DispatchThreadID,
-    RWStructuredBuffer<Gaussian3D> primitives,
+    RWStructuredBuffer<GaussianStorage> primitives,
     RWStructuredBuffer<fixed_t> gradients,
     RWStructuredBuffer<float> moment1,
     RWStructuredBuffer<float> moment2,

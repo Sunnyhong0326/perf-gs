@@ -9,11 +9,11 @@
 // Only the primitive-value mapping is Gaussian-specific; the optimizer lives in AdamPlanes/AdamPass.
 struct GaussianParameterStorage : IPrimitiveParameterStorage<GaussianChannel::Count>
 {
-    RWStructuredBuffer<Gaussian3D> primitives;
+    RWStructuredBuffer<GaussianStorage> primitives;
 
     PrimitiveValues<GaussianChannel::Count> loadValues(uint index)
     {
-        Gaussian3D primitive = primitives[index];
+        Gaussian3D primitive = loadGaussian(primitives[index]);
         PrimitiveValues<GaussianChannel::Count> values;
         ChannelCursor<GaussianChannel::Count> cursor;
         cursor.offset = 0u;
@@ -28,7 +28,7 @@ struct GaussianParameterStorage : IPrimitiveParameterStorage<GaussianChannel::Co
     void storeValues(uint index, PrimitiveValues<GaussianChannel::Count> values)
     {
         // Preserve future non-optimized fields.
-        Gaussian3D primitive = primitives[index];
+        Gaussian3D primitive = loadGaussian(primitives[index]);
         ChannelCursor<GaussianChannel::Count> cursor;
         cursor.offset = 0u;
         primitive.mean = cursor.read3(values.data);
@@ -37,7 +37,7 @@ struct GaussianParameterStorage : IPrimitiveParameterStorage<GaussianChannel::Co
         primitive.opacity = cursor.read1(values.data);
         primitive.sh0 = cursor.read3(values.data);
         normalizeGaussian3D(primitive);
-        primitives[index] = primitive;
+        primitives[index] = storeGaussian(primitive);
     }
 }
 

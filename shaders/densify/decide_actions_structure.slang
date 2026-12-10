@@ -21,7 +21,7 @@ uint per_axis_split_factor(float eta_axis, float split_power, uint max_split_fac
 [numthreads(256, 1, 1)]
 void decideActionsStructure(
     uint3 dtid: SV_DispatchThreadID,
-    StructuredBuffer<Gaussian3D> gaussians,
+    StructuredBuffer<GaussianStorage> gaussians,
     StructuredBuffer<uint> num_gaussians_counter,
     StructuredBuffer<uint> eta_n_total,
     StructuredBuffer<uint> eta_n_high,
@@ -69,7 +69,7 @@ void decideActionsStructure(
         avg_grad = fromFixed(grad_mean_2d_mag_accum[gaussian_idx]) / float(vis);
     bool is_grad_high = avg_grad >= grad_threshold_internal;
 
-    Gaussian3D g = gaussians[gaussian_idx];
+    Gaussian3D g = loadGaussian(gaussians[gaussian_idx]);
     float opacity = sigmoid(g.opacity);
     float3 scale = exp(g.log_scale);
     float max_scale = max(scale.x, max(scale.y, scale.z));

@@ -51,7 +51,7 @@ Gaussian3D gridChild(ChildGrid grid, uint ordinal)
 
 // Snapshot the parent before child 0 overwrites its slot; reserve only once.
 void prepareParent(uint i, uint lane, uint act,
-    RWStructuredBuffer<Gaussian3D> gaussians,
+    RWStructuredBuffer<GaussianStorage> gaussians,
     RWStructuredBuffer<uint> num_gaussians_counter,
     StructuredBuffer<uint> split_factor_x,
     StructuredBuffer<uint> split_factor_y,
@@ -59,7 +59,7 @@ void prepareParent(uint i, uint lane, uint act,
 {
     if (lane == 0u)
     {
-        s_parent = gaussians[i];
+        s_parent = loadGaussian(gaussians[i]);
         s_factors = act == ACTION_CLONE ? uint3(1u) : uint3(
             max(split_factor_x[i], 1u), max(split_factor_y[i], 1u), max(split_factor_z[i], 1u));
         uint growth = act == ACTION_CLONE ? 1u
@@ -82,7 +82,7 @@ uint survivingChildren(uint total, uint max_splats)
 void splitAnisotropic(
     uint3 group_id: SV_GroupID,
     uint3 gtid: SV_GroupThreadID,
-    RWStructuredBuffer<Gaussian3D> gaussians,
+    RWStructuredBuffer<GaussianStorage> gaussians,
     RWStructuredBuffer<AdamState> adam_state,
     RWStructuredBuffer<uint> num_gaussians_counter,
     StructuredBuffer<uint> action,
@@ -108,7 +108,7 @@ void splitAnisotropic(
     {
         if (lane == 0u && s_tail < max_splats)
         {
-            gaussians[s_tail] = s_parent;
+            gaussians[s_tail] = storeGaussian(s_parent);
             adam_state[s_tail] = (AdamState)0;
         }
         return;
@@ -121,7 +121,7 @@ void splitAnisotropic(
     for (uint ordinal = lane; ordinal < count; ordinal += SPLIT_GROUP_SIZE)
     {
         uint dst = ordinal == 0u ? i : s_tail + ordinal - 1u;
-        gaussians[dst] = gridChild(grid, ordinal);
+        gaussians[dst] = storeGaussian(gridChild(grid, ordinal));
         adam_state[dst] = (AdamState)0;
     }
 }
@@ -132,7 +132,7 @@ void splitAnisotropic(
 void splitAnisotropicSH(
     uint3 group_id: SV_GroupID,
     uint3 gtid: SV_GroupThreadID,
-    RWStructuredBuffer<Gaussian3D> gaussians,
+    RWStructuredBuffer<GaussianStorage> gaussians,
     RWStructuredBuffer<AdamState> adam_state,
     RWStructuredBuffer<uint> num_gaussians_counter,
     StructuredBuffer<uint> action,
@@ -162,7 +162,7 @@ void splitAnisotropicSH(
     {
         if (lane == 0u && s_tail < max_splats)
         {
-            gaussians[s_tail] = s_parent;
+            gaussians[s_tail] = storeGaussian(s_parent);
             adam_state[s_tail] = (AdamState)0;
             shInheritRest(s_tail, i, rest_floats, max_splats, features_rest, adam_rest);
         }
@@ -176,7 +176,7 @@ void splitAnisotropicSH(
     for (uint ordinal = lane; ordinal < count; ordinal += SPLIT_GROUP_SIZE)
     {
         uint dst = ordinal == 0u ? i : s_tail + ordinal - 1u;
-        gaussians[dst] = gridChild(grid, ordinal);
+        gaussians[dst] = storeGaussian(gridChild(grid, ordinal));
         adam_state[dst] = (AdamState)0;
         if (ordinal == 0u)
             shZeroRestAdam(dst, rest_floats, max_splats, adam_rest);

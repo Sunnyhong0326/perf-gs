@@ -35,7 +35,7 @@ uint64_t _morton63(uint3 q)
 [numthreads(256, 1, 1)]
 void mortonEncode(
     uint3 dtid: SV_DispatchThreadID,
-    StructuredBuffer<Gaussian3D> gaussians,
+    StructuredBuffer<GaussianStorage> gaussians,
     StructuredBuffer<uint>       count_buf,     // scan_total[0] = n
     RWStructuredBuffer<uint>     keys_lo,       // sort_keys_lo_a
     RWStructuredBuffer<uint>     keys_hi,       // sort_keys_hi_a
@@ -73,10 +73,10 @@ void mortonEncode(
 [numthreads(256, 1, 1)]
 void mortonScatterGaussian(
     uint3 dtid: SV_DispatchThreadID,
-    StructuredBuffer<Gaussian3D> gaussians_in,
+    StructuredBuffer<GaussianStorage> gaussians_in,
     StructuredBuffer<uint>       sorted_values,
     StructuredBuffer<uint>       count_buf,
-    RWStructuredBuffer<Gaussian3D> gaussians_out,
+    RWStructuredBuffer<GaussianStorage> gaussians_out,
     uniform uint max_splats)
 {
     uint i = dtid.x;

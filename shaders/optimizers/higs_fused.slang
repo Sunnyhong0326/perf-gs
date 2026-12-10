@@ -8,7 +8,7 @@
 [numthreads(256, 1, 1)]
 void higsFusedAdam(
     uint3 dtid: SV_DispatchThreadID,
-    RWStructuredBuffer<Gaussian3D> gaussians,
+    RWStructuredBuffer<GaussianStorage> gaussians,
     RWStructuredBuffer<AdamState> adam_state,
     StructuredBuffer<uint> num_gaussians_counter,
     StructuredBuffer<CameraData> camera,
@@ -42,7 +42,7 @@ void higsFusedAdam(
     uint n = num_gaussians_counter[0];
     if (gid >= n || gid >= max_splats || cluster_visible[gid / CLUSTER_SIZE] == 0u) return;
 
-    Gaussian3D g = gaussians[gid];
+    Gaussian3D g = loadGaussian(gaussians[gid]);
     vector<fixed_t, 3> mean = 0, scale = 0;
     vector<fixed_t, 4> rotation = 0;
     fixed_t opacity = grad_opacity[gid];
@@ -108,7 +108,7 @@ void higsFusedAdam(
         (float3(scale) * FIXED_INV_SCALE) * inv_pixels,
         (float4(rotation) * FIXED_INV_SCALE) * inv_pixels,
         fromFixed(opacity) * inv_pixels, rgb * inv_pixels)) return;
-    gaussians[gid] = g;
+    gaussians[gid] = storeGaussianAdam(g, gid, cfg.step);
     adam_state[gid] = state;
     grad_opacity[gid] = fixed_t(0);
     grad_color_r[gid] = grad_color_g[gid] = grad_color_b[gid] = fixed_t(0);

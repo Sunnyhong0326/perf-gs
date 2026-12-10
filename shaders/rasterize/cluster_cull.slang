@@ -31,7 +31,7 @@ void buildClusterAABB(
     uint3 dtid: SV_DispatchThreadID,
     uint3 gid: SV_GroupID,
     uint3 lid: SV_GroupThreadID,
-    StructuredBuffer<Gaussian3D> gaussians,
+    StructuredBuffer<GaussianStorage> gaussians,
     StructuredBuffer<uint>       num_gaussians_counter,
     RWStructuredBuffer<float4>   cluster_aabb_min,
     RWStructuredBuffer<float4>   cluster_aabb_max,
@@ -52,7 +52,7 @@ void buildClusterAABB(
         // Opaque-core kernels reach past 3 sigma; bound by their real cutoff.
         float k = max(K_SIGMA, sqrt(max(splatCutoffQ(gaussians[slot].opacity), 0.0)));
 #endif
-        splatAABB(gaussians[slot], k, bmin, bmax);
+        splatAABB(loadGaussian(gaussians[slot]), k, bmin, bmax);
     } else {
         // Min/max identity, so tail threads of the last cluster are inert.
         bmin = float3( 1e30,  1e30,  1e30);

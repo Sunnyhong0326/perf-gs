@@ -52,7 +52,7 @@ groupshared uint  s_any[THREADS_PER_SPLAT];   // bool as uint for the OR reducti
 void computeMip3DFilter(
     uint3 group_id: SV_GroupID,
     uint3 gtid: SV_GroupThreadID,
-    StructuredBuffer<Gaussian3D> gaussians,
+    StructuredBuffer<GaussianStorage> gaussians,
     StructuredBuffer<uint> num_gaussians_counter,
     StructuredBuffer<CameraData> cameras,
     RWStructuredBuffer<float> filter_3D,     // [max_splats], output

@@ -16,7 +16,7 @@ static const uint ACTION_PRUNE = 3;
 [numthreads(256, 1, 1)]
 void decideActionsSimple(
     uint3 dtid: SV_DispatchThreadID,
-    StructuredBuffer<Gaussian3D> gaussians,
+    StructuredBuffer<GaussianStorage> gaussians,
     StructuredBuffer<uint> num_gaussians_counter,
     StructuredBuffer<fixed_t> grad_mean_2d_mag_accum,
     StructuredBuffer<uint> visibility_count_accum,
@@ -41,7 +41,7 @@ void decideActionsSimple(
         return;
     }
 
-    Gaussian3D g = gaussians[i];
+    Gaussian3D g = loadGaussian(gaussians[i]);
     float3 scale = exp(g.log_scale);
     float max_scale = max(scale.x, max(scale.y, scale.z));
     float opacity = sigmoid(g.opacity);

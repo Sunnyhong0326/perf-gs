@@ -45,7 +45,7 @@ void backwardRasterize(
     uint3 dtid: SV_DispatchThreadID,
     uint3 gid: SV_GroupID,
     uint3 gtid: SV_GroupThreadID,
-    StructuredBuffer<Gaussian3D> gaussians,
+    StructuredBuffer<GaussianStorage> gaussians,
     StructuredBuffer<Projected2DGaussian> projected_2d,
     StructuredBuffer<uint> tile_start,
     StructuredBuffer<uint> tile_end,
@@ -112,7 +112,7 @@ void backwardRasterize(
         {
             uint idx = sorted_gaussian_ids[t_start + uint(i)];
             gs_g_idx = idx;
-            gs_gauss = gaussians[idx];
+            gs_gauss = loadGaussian(gaussians[idx]);
             gs_proj = projected_2d[idx];
         }
         GroupMemoryBarrierWithGroupSync();

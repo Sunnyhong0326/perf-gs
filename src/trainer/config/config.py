@@ -156,6 +156,7 @@ class ShaderSpecialization:
     # Diagnostic (--stbn-max-fraction): staged arrays sized to this tile fraction; 0 = full tile.
     stbn_staged_fraction: float = 0.0
     adam_bf16: bool = False
+    higs_fp16_state: bool = False
     splat_kernel: SplatKernel = SplatKernel.GAUSSIAN
     splat_profile_power: float = 1.0
     splat_profile_onset: float = 0.0

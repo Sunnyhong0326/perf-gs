@@ -355,7 +355,7 @@ def _reflect_types(module: spy.Module) -> _ShaderTypes:
             raise RuntimeError(f"shader module does not expose type '{name}'")
         return slang_type
 
-    gaussian = need("Gaussian3D")
+    gaussian = module.layout.find_type_by_name("PackedGaussian3D") or need("Gaussian3D")
     return _ShaderTypes(
         gaussian=gaussian,
         projected=need("Projected2DGaussian"),

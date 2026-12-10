@@ -25,7 +25,7 @@ uint depthToSortable(float depth)
 [numthreads(256, 1, 1)]
 void binCount(
     uint3 dtid: SV_DispatchThreadID,
-    RWStructuredBuffer<Gaussian3D> gaussians,
+    RWStructuredBuffer<GaussianStorage> gaussians,
     StructuredBuffer<uint> num_gaussians_counter,
     StructuredBuffer<CameraData> camera,
     RWStructuredBuffer<Projected2DGaussian> projected_2d,
@@ -57,7 +57,7 @@ void binCount(
     // Culled slots keep stale projected_2d/blend_data, which no downstream kernel reads.
     if (cluster_visible[gid / CLUSTER_SIZE] == 0u) return;
 
-    Gaussian3D g = gaussians[gid];
+    Gaussian3D g = loadGaussian(gaussians[gid]);
 
     float2 mean_2d;
     float3 cov2d;

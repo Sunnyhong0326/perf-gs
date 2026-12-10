@@ -74,7 +74,7 @@ AdamState _zero_adam()
 [numthreads(256, 1, 1)]
 void splitAndClone(
     uint3 dtid: SV_DispatchThreadID,
-    RWStructuredBuffer<Gaussian3D> gaussians,
+    RWStructuredBuffer<GaussianStorage> gaussians,
     RWStructuredBuffer<AdamState> adam_state,
     RWStructuredBuffer<uint> num_gaussians_counter,
     RWStructuredBuffer<uint> action,
@@ -89,7 +89,7 @@ void splitAndClone(
     uint a = action[i];
     if (a == ACTION_KEEP || a == ACTION_PRUNE) return;
 
-    Gaussian3D parent = gaussians[i];
+    Gaussian3D parent = loadGaussian(gaussians[i]);
     AdamState parent_adam = adam_state[i];
 
     if (a == ACTION_SPLIT)
@@ -104,9 +104,9 @@ void splitAndClone(
             action[i] = ACTION_KEEP;
             return;
         }
-        gaussians[tail] = c2;
+        gaussians[tail] = storeGaussian(c2);
         adam_state[tail] = _zero_adam();
-        gaussians[i] = c1;
+        gaussians[i] = storeGaussian(c1);
         adam_state[i] = _zero_adam();
     }
     else if (a == ACTION_CLONE)
@@ -117,7 +117,7 @@ void splitAndClone(
         InterlockedAdd(num_gaussians_counter[0], 1u, tail);
         if (tail < max_splats)
         {
-            gaussians[tail] = clone;
+            gaussians[tail] = storeGaussian(clone);
             adam_state[tail] = _zero_adam();
         }
     }
@@ -128,7 +128,7 @@ void splitAndClone(
 [numthreads(256, 1, 1)]
 void splitAndCloneSH(
     uint3 dtid: SV_DispatchThreadID,
-    RWStructuredBuffer<Gaussian3D> gaussians,
+    RWStructuredBuffer<GaussianStorage> gaussians,
     RWStructuredBuffer<AdamState> adam_state,
     RWStructuredBuffer<uint> num_gaussians_counter,
     RWStructuredBuffer<uint> action,
@@ -145,7 +145,7 @@ void splitAndCloneSH(
     uint a = action[i];
     if (a == ACTION_KEEP || a == ACTION_PRUNE) return;
 
-    Gaussian3D parent = gaussians[i];
+    Gaussian3D parent = loadGaussian(gaussians[i]);
 
     if (a == ACTION_SPLIT)
     {
@@ -159,11 +159,11 @@ void splitAndCloneSH(
             action[i] = ACTION_KEEP;
             return;
         }
-        gaussians[tail] = c2;
+        gaussians[tail] = storeGaussian(c2);
         adam_state[tail] = _zero_adam();
         shInheritRest(tail, i, rest_floats, max_splats, features_rest, adam_rest);
         // Child-1 overwrites the parent slot: keep its features_rest, fresh Adam.
-        gaussians[i] = c1;
+        gaussians[i] = storeGaussian(c1);
         adam_state[i] = _zero_adam();
         shZeroRestAdam(i, rest_floats, max_splats, adam_rest);
     }
@@ -175,7 +175,7 @@ void splitAndCloneSH(
         InterlockedAdd(num_gaussians_counter[0], 1u, tail);
         if (tail < max_splats)
         {
-            gaussians[tail] = clone;
+            gaussians[tail] = storeGaussian(clone);
             adam_state[tail] = _zero_adam();
             shInheritRest(tail, i, rest_floats, max_splats, features_rest, adam_rest);
         }

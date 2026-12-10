@@ -41,6 +41,7 @@ def shader_specialization(args: argparse.Namespace) -> ShaderSpecialization:
         stbn_enabled=enabled,
         stbn_staged_fraction=(max(staged, fraction) if enabled and staged else 0.0),
         adam_bf16=args.adam_moments == "bf16",
+        higs_fp16_state=getattr(args, "higs_fp16_state", False) and getattr(args, "renderer", "tiled") == "higs",
         splat_kernel=SplatKernel(args.splat_kernel),
         splat_profile_power=float(args.splat_profile_power),
         splat_profile_onset=float(args.splat_profile_onset),

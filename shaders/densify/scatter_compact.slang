@@ -14,10 +14,10 @@ static const uint ACTION_CLONE = 2;
 [numthreads(256, 1, 1)]
 void scatterCompactGaussian(
     uint3 dtid: SV_DispatchThreadID,
-    StructuredBuffer<Gaussian3D> gaussians_in,
+    StructuredBuffer<GaussianStorage> gaussians_in,
     StructuredBuffer<uint>       valid_mask,
     StructuredBuffer<uint>       scan,
-    RWStructuredBuffer<Gaussian3D> gaussians_out,
+    RWStructuredBuffer<GaussianStorage> gaussians_out,
     uniform uint max_splats)
 {
     uint i = dtid.x;

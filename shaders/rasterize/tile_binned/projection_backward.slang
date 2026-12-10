@@ -52,7 +52,7 @@ ProjectionGradient higsProjectionGradient(Gaussian3D g, CameraData camera, float
 [numthreads(256, 1, 1)]
 void projectionBackward(
     uint3 dtid: SV_DispatchThreadID,
-    StructuredBuffer<Gaussian3D> gaussians,
+    StructuredBuffer<GaussianStorage> gaussians,
     StructuredBuffer<uint> num_gaussians_counter,
     StructuredBuffer<CameraData> camera,
     // Tile-summed BlendData seeds; this kernel is their only reader, so it also resets them.
@@ -111,7 +111,7 @@ void projectionBackward(
     float2 grad_mean2d = float2(fromFixed(seed_mean_x), fromFixed(seed_mean_y));
     float3 grad_conic = float3(fromFixed(seed_conic_a), fromFixed(seed_conic_b), fromFixed(seed_conic_c));
 
-    Gaussian3D g = gaussians[gid];
+    Gaussian3D g = loadGaussian(gaussians[gid]);
 
     ProjectionGradient grad = higsProjectionGradient(g, camera[0],
         mip_enabled != 0u ? filter_3D[gid] : 0.0, kernel_size, mip_enabled,
